@@ -138,7 +138,7 @@ public class BitableCollabDriver : ICollabDocDriver {
             CellData oldCd = rec.GetCell(f.id);
             string oldRaw = "";
             bool hadOld = (oldCd != null && oldCd.hasValue);
-            if (hadOld) {
+            if (hadOld && oldCd != null) {
                 oldRaw = f.kind == FieldKind.Number ? NumText.Encode(oldCd.number) : oldCd.DisplayText(f);
             }
             JsonValue inv = JsonValue.NewObject();
