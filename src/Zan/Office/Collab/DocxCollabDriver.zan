@@ -1,0 +1,620 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+using Zan.Office.Core;
+using Zan.Office.Core.Commands;
+using Zan.Bitable.Core;
+using Zan.Xlsx;
+using Zan.Xlsx.Formula;
+using Zan.Pptx;
+using Zan.Docx;
+
+namespace Zan.Office.Collab;
+
+public class DocxCollabDriver : ICollabDocDriver {
+    public DocDocument doc;
+
+    public DocxCollabDriver(DocDocument doc) {
+        if (doc == null) {
+            this.doc = new DocDocument();
+            this.doc.AddText("");
+        } else {
+            this.doc = doc;
+        }
+    }
+
+    public override CollabDocKind DocKind() { return CollabDocKind.Docx; }
+
+    public override string ExportSnapshot() {
+        DocxWriter w = new DocxWriter();
+        byte[] bytes = w.Save(this.doc);
+        if (bytes == null || bytes.Length == 0) { return ""; }
+        return Convert.ToBase64String(bytes);
+    }
+
+    public override bool ImportSnapshot(string snapshotData) {
+        if (snapshotData == null || snapshotData == "") { return false; }
+        byte[] bytes = null;
+        try {
+            bytes = Convert.FromBase64String(snapshotData);
+        } catch (Exception ex) {
+            return false;
+        }
+        if (bytes == null || bytes.Length == 0) { return false; }
+        DocxReader r = new DocxReader();
+        DocDocument loaded = r.Load(bytes);
+        if (loaded == null) { return false; }
+        this.doc = loaded;
+        return true;
+    }
+
+    int ParaCount() {
+        if (this.doc == null) { return 0; }
+        int cnt = 0;
+        for (int i = 0; i < this.doc.blocks.Count; i = i + 1) {
+            if (this.doc.blocks[i] is DocParagraph) { cnt = cnt + 1; }
+        }
+        return cnt;
+    }
+
+    int ResolveParaBlockIndex(int paraIdx) {
+        if (this.doc == null || paraIdx < 0) { return 0 - 1; }
+        int pCount = 0;
+        for (int i = 0; i < this.doc.blocks.Count; i = i + 1) {
+            if (this.doc.blocks[i] is DocParagraph) {
+                if (pCount == paraIdx) { return i; }
+                pCount = pCount + 1;
+            }
+        }
+        return 0 - 1;
+    }
+
+    int ResolveParaInsertBlockIndex(int paraIdx) {
+        if (this.doc == null) { return 0; }
+        if (paraIdx <= 0) { return 0; }
+        int pCount = 0;
+        for (int i = 0; i < this.doc.blocks.Count; i = i + 1) {
+            if (this.doc.blocks[i] is DocParagraph) {
+                if (pCount == paraIdx) { return i; }
+                pCount = pCount + 1;
+            }
+        }
+        return this.doc.blocks.Count;
+    }
+
+    DocParagraph ResolvePara(string scope) {
+        if (this.doc == null) { return null; }
+        int targetIdx = 0;
+        if (scope != null && scope != "") {
+            if (!CollabDriverUtil.TryParseStrictNonNegInt(scope, out targetIdx)) { return null; }
+        }
+        int blkIdx = this.ResolveParaBlockIndex(targetIdx);
+        if (blkIdx < 0) { return null; }
+        return (DocParagraph)this.doc.blocks[blkIdx];
+    }
+
+    static bool IsSkippedParaRun(DocRun r) {
+        return r == null || r.revType == "del" || r.isRawInline || r.isMath;
+    }
+
+    static bool RunHasNonTextPayload(DocRun r) {
+        if (r == null) { return false; }
+        return r.brType != DocBreakKind.None
+            || (r.imageRid != null && r.imageRid != "")
+            || (r.rawXml != null && r.rawXml != "")
+            || r.IsShape();
+    }
+
+    static string ParaText(DocParagraph p) {
+        if (p == null) { return ""; }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < p.runs.Count; i = i + 1) {
+            DocRun r = p.runs[i];
+            if (DocxCollabDriver.IsSkippedParaRun(r)) { continue; }
+            if (r.text != null && r.text.Length > 0) {
+                sb.Append(r.text);
+            }
+        }
+        return sb.ToString();
+    }
+
+    static void SetParaPlainText(DocParagraph p, string text) {
+        if (p == null) { return; }
+        p.runs.Clear();
+        if (text != null && text.Length > 0) {
+            p.AddRun(text);
+        }
+    }
+
+    // 保格式行内插入：保留段落内所有既有 run 的粗斜下划线、字体颜色、超链接、图片、形状、修订与原始行内 XML。
+    static void InsertTextInRuns(DocParagraph p, int offCp, string text) {
+        if (p == null || text == null || text.Length == 0) { return; }
+        int accCp = 0;
+        int lastTextRunIdx = 0 - 1;
+        for (int i = 0; i < p.runs.Count; i = i + 1) {
+            DocRun r = p.runs[i];
+            if (DocxCollabDriver.IsSkippedParaRun(r)) { continue; }
+            string rt = r.text == null ? "" : r.text;
+            int rCp = CollabDriverUtil.CpLen(rt);
+            if (rCp == 0 && DocxCollabDriver.RunHasNonTextPayload(r)) { continue; }
+            lastTextRunIdx = i;
+            if (offCp >= accCp && offCp <= accCp + rCp) {
+                int localCp = offCp - accCp;
+                int bOff = CollabDriverUtil.CpToByte(rt, localCp);
+                r.text = rt.Substring(0, bOff) + text + rt.Substring(bOff);
+                return;
+            }
+            accCp = accCp + rCp;
+        }
+        if (lastTextRunIdx >= 0) {
+            DocRun lr = p.runs[lastTextRunIdx];
+            string lrt = lr.text == null ? "" : lr.text;
+            lr.text = lrt + text;
+            return;
+        }
+        p.AddRun(text);
+    }
+
+    // 保格式行内删除：仅切掉落入 [offCp, offCp + lenCp) 的文本片段，非删除段与图片/形状/书签/修订 run 完整留存。
+    static string DeleteTextInRuns(DocParagraph p, int offCp, int lenCp) {
+        if (p == null || lenCp <= 0) { return ""; }
+        int delStart = offCp;
+        int delEnd = offCp + lenCp;
+        int accCp = 0;
+        StringBuilder removed = new StringBuilder();
+        int i = 0;
+        while (i < p.runs.Count) {
+            DocRun r = p.runs[i];
+            if (DocxCollabDriver.IsSkippedParaRun(r)) { i = i + 1; continue; }
+            string rt = r.text == null ? "" : r.text;
+            int rCp = CollabDriverUtil.CpLen(rt);
+            int rStart = accCp;
+            int rEnd = accCp + rCp;
+            accCp = rEnd;
+            if (rCp == 0 || rEnd <= delStart || rStart >= delEnd) {
+                i = i + 1;
+                continue;
+            }
+            int cut0 = delStart > rStart ? (delStart - rStart) : 0;
+            int cut1 = delEnd < rEnd ? (delEnd - rStart) : rCp;
+            int b0 = CollabDriverUtil.CpToByte(rt, cut0);
+            int b1 = CollabDriverUtil.CpToByte(rt, cut1);
+            removed.Append(rt.Substring(b0, b1 - b0));
+            r.text = rt.Substring(0, b0) + rt.Substring(b1);
+            if (r.text.Length == 0 && !DocxCollabDriver.RunHasNonTextPayload(r)) {
+                p.runs.RemoveAt(i);
+            } else {
+                i = i + 1;
+            }
+        }
+        return removed.ToString();
+    }
+
+    public override CollabTargetMeta ExtractTargetMeta(CollabOp op) {
+        CollabTargetMeta meta = new CollabTargetMeta();
+        if (op == null) { return meta; }
+        meta.isStructuralOp = CollabPermissionEngine.IsStructuralOpType(op.opType);
+        // 与 ApplyOp 统一目标段号提取（防止 insert_para/delete_para/add_comment 通过 payloadJson 绕过 DocSection 锁）。
+        if (op.opType == "docx.insert_para" || op.opType == "docx.delete_para" || op.opType == "docx.add_comment") {
+            JsonValue pl = CollabJsonUtil.SafeParse(op.payloadJson == null ? "{}" : op.payloadJson);
+            if (pl != null && pl.IsObject()) {
+                int pIdx = op.opType == "docx.add_comment"
+                    ? pl.Int("paraIndex", 0)
+                    : pl.Int("index", op.opType == "docx.insert_para" ? this.ParaCount() : 0);
+                if (pIdx < 0) { pIdx = 0; }
+                meta.resolvedScope = pIdx.ToString();
+                return meta;
+            }
+        }
+        int idx = 0;
+        if (op.targetScope == null || op.targetScope == "") {
+            if (this.ResolvePara("") != null) { meta.resolvedScope = "0"; }
+        } else if (CollabDriverUtil.TryParseStrictNonNegInt(op.targetScope, out idx)
+            && this.ResolvePara(op.targetScope) != null) {
+            meta.resolvedScope = idx.ToString();
+        }
+        return meta;
+    }
+
+    public override CollabApplyResult ApplyOp(CollabOp op) {
+        if (op == null || this.doc == null) { return CollabApplyResult.Fail("空操作或文档"); }
+        bool plOk = false;
+        JsonValue pl = CollabJsonUtil.SafeParseObjectOrEmpty(op.payloadJson, out plOk);
+        if (!plOk || pl == null) { return CollabApplyResult.Fail("操作载荷 JSON 无效"); }
+
+        if (op.opType == "docx.noop") {
+            return CollabApplyResult.Ok("");
+        }
+
+        if (op.opType == "docx.insert_para") {
+            int pCnt = this.ParaCount();
+            int idx = pl.Int("index", pCnt);
+            if (idx < 0) { idx = 0; }
+            if (idx > pCnt) { idx = pCnt; }
+            int blkIdx = this.ResolveParaInsertBlockIndex(idx);
+            DocParagraph np = new DocParagraph();
+            string txt = pl.Str("text", "");
+            if (txt != "") { DocxCollabDriver.SetParaPlainText(np, txt); }
+            this.doc.blocks.Insert(blkIdx, np);
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutInt("index", (long)idx);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        if (op.opType == "docx.delete_para") {
+            int pCnt = this.ParaCount();
+            int idx = pl.Int("index", 0);
+            int blkIdx = this.ResolveParaBlockIndex(idx);
+            if (blkIdx < 0 || pCnt <= 1) {
+                return CollabApplyResult.Fail("无法删除段落索引：" + idx.ToString());
+            }
+            string oldText = DocxCollabDriver.ParaText((DocParagraph)this.doc.blocks[blkIdx]);
+            this.doc.blocks.RemoveAt(blkIdx);
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutInt("index", (long)idx);
+            inv.PutStr("text", oldText);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        if (op.opType == "docx.add_comment") {
+            int pIdx = pl.Int("paraIndex", 0);
+            string auth = pl.Str("author", op.userId != "" ? op.userId : "协作者");
+            string txt = pl.Str("text", "");
+            if (txt.Trim() == "") { return CollabApplyResult.Fail("批注内容不能为空"); }
+            int cid = this.doc.NextCommentId();
+            DocComment cm = new DocComment(cid, auth, "", txt.Trim(), pIdx);
+            this.doc.comments.Add(cm);
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutInt("commentId", (long)cid);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        DocParagraph p = this.ResolvePara(op.targetScope);
+        if (p == null) { return CollabApplyResult.Fail("段落不存在：" + op.targetScope); }
+
+        if (op.opType == "docx.insert_text") {
+            string cur = DocxCollabDriver.ParaText(p);
+            int curCp = CollabDriverUtil.CpLen(cur);
+            int off = pl.Int("offset", curCp);
+            if (off < 0) { off = 0; }
+            if (off > curCp) { off = curCp; }
+            string txt = pl.Str("text", "");
+            DocxCollabDriver.InsertTextInRuns(p, off, txt);
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutInt("offset", (long)off);
+            inv.PutInt("len", (long)CollabDriverUtil.CpLen(txt));
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        if (op.opType == "docx.delete_text") {
+            string cur = DocxCollabDriver.ParaText(p);
+            int curCp = CollabDriverUtil.CpLen(cur);
+            int off = pl.Int("offset", 0);
+            int len = pl.Int("len", 0);
+            if (off < 0) { off = 0; }
+            if (off > curCp) { off = curCp; }
+            if (len < 0) { len = 0; }
+            if (len > curCp - off) { len = curCp - off; }
+            string removed = DocxCollabDriver.DeleteTextInRuns(p, off, len);
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutInt("offset", (long)off);
+            inv.PutStr("text", removed);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        if (op.opType == "docx.set_align") {
+            if (p.paraFormat == null) { p.paraFormat = new DocParaFormat(); }
+            string oldJc = p.paraFormat.jc == null ? "" : p.paraFormat.jc;
+            p.paraFormat.jc = pl.Str("jc", "");
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutStr("jc", oldJc);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        return CollabApplyResult.Fail("未知 Docx 操作类型：" + op.opType);
+    }
+
+    public override bool ApplyInvert(CollabOp op) {
+        if (op == null || this.doc == null) { return false; }
+        bool invOk = false;
+        JsonValue inv = CollabJsonUtil.SafeParseObjectOrEmpty(op.invertJson, out invOk);
+        if (!invOk || inv == null || !inv.IsObject()) { return false; }
+
+        if (op.opType == "docx.insert_para") {
+            int pCnt = this.ParaCount();
+            int idx = inv.Int("index", pCnt - 1);
+            int blkIdx = this.ResolveParaBlockIndex(idx);
+            if (blkIdx >= 0 && pCnt > 1) {
+                this.doc.blocks.RemoveAt(blkIdx);
+                return true;
+            }
+            return false;
+        }
+        if (op.opType == "docx.delete_para") {
+            int pCnt = this.ParaCount();
+            int idx = inv.Int("index", 0);
+            if (idx < 0) { idx = 0; }
+            if (idx > pCnt) { idx = pCnt; }
+            int blkIdx = this.ResolveParaInsertBlockIndex(idx);
+            DocParagraph np = new DocParagraph();
+            string txt = inv.Str("text", "");
+            if (txt != "") { DocxCollabDriver.SetParaPlainText(np, txt); }
+            this.doc.blocks.Insert(blkIdx, np);
+            return true;
+        }
+        if (op.opType == "docx.add_comment") {
+            int cid = inv.Int("commentId", 0);
+            for (int i = this.doc.comments.Count - 1; i >= 0; i = i - 1) {
+                if (this.doc.comments[i].id == cid) {
+                    this.doc.comments.RemoveAt(i);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        DocParagraph p = this.ResolvePara(op.targetScope);
+        if (p == null) { return false; }
+
+        if (op.opType == "docx.insert_text") {
+            string cur = DocxCollabDriver.ParaText(p);
+            int curCp = CollabDriverUtil.CpLen(cur);
+            int off = inv.Int("offset", 0);
+            int len = inv.Int("len", 0);
+            if (off < 0) { off = 0; }
+            if (off > curCp) { off = curCp; }
+            if (len < 0) { len = 0; }
+            if (len > curCp - off) { len = curCp - off; }
+            DocxCollabDriver.DeleteTextInRuns(p, off, len);
+            return true;
+        }
+        if (op.opType == "docx.delete_text") {
+            string cur = DocxCollabDriver.ParaText(p);
+            int curCp = CollabDriverUtil.CpLen(cur);
+            int off = inv.Int("offset", 0);
+            if (off < 0) { off = 0; }
+            if (off > curCp) { off = curCp; }
+            DocxCollabDriver.InsertTextInRuns(p, off, inv.Str("text", ""));
+            return true;
+        }
+        if (op.opType == "docx.set_align") {
+            if (p.paraFormat == null) { p.paraFormat = new DocParaFormat(); }
+            p.paraFormat.jc = inv.Str("jc", "");
+            return true;
+        }
+        return false;
+    }
+
+    public override CollabOp TransformOp(CollabOp pendingOp, CollabOp appliedRemoteOp) {
+        if (pendingOp == null || appliedRemoteOp == null) { return pendingOp; }
+        if (pendingOp.opType == "docx.noop" || appliedRemoteOp.opType == "docx.noop") { return pendingOp; }
+
+        // 1) 结构化段落增删 OT：平移待确认操作的段落索引或将已删段落上的操作退化为 docx.noop。
+        if (appliedRemoteOp.opType == "docx.insert_para" || appliedRemoteOp.opType == "docx.delete_para") {
+            JsonValue rplS = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
+            if (rplS == null || !rplS.IsObject()) { return pendingOp; }
+            int rIdx = rplS.Int("index", 0);
+            bool rIsIns = appliedRemoteOp.opType == "docx.insert_para";
+            CollabOp outS = pendingOp.Clone();
+            if (pendingOp.opType == "docx.insert_para" || pendingOp.opType == "docx.delete_para") {
+                JsonValue pplS = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
+                if (pplS == null || !pplS.IsObject()) { return outS; }
+                int pIdx = pplS.Int("index", 0);
+                int newIdx = pIdx;
+                if (rIsIns) {
+                    if (pendingOp.opType == "docx.insert_para") {
+                        if (rIdx < pIdx || (rIdx == pIdx && BitableUtil.CompareStr(appliedRemoteOp.clientId, pendingOp.clientId) < 0)) {
+                            newIdx = pIdx + 1;
+                        }
+                    } else {
+                        if (rIdx <= pIdx) { newIdx = pIdx + 1; }
+                    }
+                } else {
+                    if (pendingOp.opType == "docx.delete_para" && rIdx == pIdx) {
+                        outS.opType = "docx.noop";
+                        return outS;
+                    }
+                    if (rIdx < pIdx) { newIdx = pIdx - 1; }
+                }
+                if (newIdx != pIdx) {
+                    pplS.Set("index", JsonValue.NewInt((long)newIdx));
+                    outS.payloadJson = pplS.ToJson();
+                    outS.invertJson = CollabDriverUtil.UpdateJsonInt(outS.invertJson, "index", (long)newIdx);
+                }
+                return outS;
+            }
+            if (pendingOp.opType == "docx.add_comment") {
+                JsonValue pplC = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
+                if (pplC != null && pplC.IsObject()) {
+                    int cIdx = pplC.Int("paraIndex", 0);
+                    int ncIdx = cIdx;
+                    if (rIsIns) {
+                        if (rIdx <= cIdx) { ncIdx = cIdx + 1; }
+                    } else {
+                        if (rIdx == cIdx) { outS.opType = "docx.noop"; return outS; }
+                        if (rIdx < cIdx) { ncIdx = cIdx - 1; }
+                    }
+                    if (ncIdx != cIdx) {
+                        pplC.Set("paraIndex", JsonValue.NewInt((long)ncIdx));
+                        outS.payloadJson = pplC.ToJson();
+                    }
+                }
+                return outS;
+            }
+            int pScope = 0;
+            if (pendingOp.targetScope != null && pendingOp.targetScope != "") {
+                if (!CollabDriverUtil.TryParseStrictNonNegInt(pendingOp.targetScope, out pScope)) { return outS; }
+            }
+            if (rIsIns) {
+                if (rIdx <= pScope) { outS.targetScope = (pScope + 1).ToString(); }
+            } else {
+                if (rIdx == pScope) { outS.opType = "docx.noop"; }
+                else if (rIdx < pScope) { outS.targetScope = (pScope - 1).ToString(); }
+            }
+            return outS;
+        }
+
+        if (DocxCollabDriver.NormalizeParaScope(pendingOp.targetScope)
+            != DocxCollabDriver.NormalizeParaScope(appliedRemoteOp.targetScope)) { return pendingOp; }
+        if (appliedRemoteOp.opType != "docx.insert_text" && appliedRemoteOp.opType != "docx.delete_text") {
+            return pendingOp;
+        }
+        if (pendingOp.opType != "docx.insert_text" && pendingOp.opType != "docx.delete_text") {
+            return pendingOp;
+        }
+        JsonValue rpl = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
+        JsonValue ppl = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
+        if (rpl == null || ppl == null) { return pendingOp; }
+        long rOff = (long)rpl.Int("offset", 0);
+        long pOff = (long)ppl.Int("offset", 0);
+        if (rOff < 0L) { rOff = 0L; }
+        if (pOff < 0L) { pOff = 0L; }
+        CollabOp outOp = pendingOp.Clone();
+
+        if (appliedRemoteOp.opType == "docx.insert_text") {
+            long rLen = (long)CollabDriverUtil.CpLen(rpl.Str("text", ""));
+            bool shouldShift = pendingOp.opType == "docx.delete_text"
+                ? (rOff <= pOff)
+                : (rOff < pOff || (rOff == pOff && BitableUtil.CompareStr(appliedRemoteOp.clientId, pendingOp.clientId) < 0));
+            if (shouldShift) {
+                long newOff = pOff + rLen;
+                JsonValue npl = JsonValue.NewObject();
+                npl.PutInt("offset", newOff);
+                if (pendingOp.opType == "docx.insert_text") { npl.PutStr("text", ppl.Str("text", "")); }
+                else { npl.PutInt("len", (long)ppl.Int("len", 0)); }
+                outOp.payloadJson = npl.ToJson();
+                outOp.invertJson = CollabDriverUtil.UpdateJsonInt(outOp.invertJson, "offset", newOff);
+            }
+        } else if (appliedRemoteOp.opType == "docx.delete_text") {
+            long rLen = (long)rpl.Int("len", 0);
+            if (rLen <= 0L) { return outOp; }
+            long rEnd = rOff + rLen;
+            if (pendingOp.opType == "docx.insert_text") {
+                if (pOff >= rEnd) {
+                    long newOff = pOff - rLen;
+                    JsonValue npl = JsonValue.NewObject();
+                    npl.PutInt("offset", newOff);
+                    npl.PutStr("text", ppl.Str("text", ""));
+                    outOp.payloadJson = npl.ToJson();
+                    outOp.invertJson = CollabDriverUtil.UpdateJsonInt(outOp.invertJson, "offset", newOff);
+                } else if (pOff > rOff) {
+                    JsonValue npl = JsonValue.NewObject();
+                    npl.PutInt("offset", rOff);
+                    npl.PutStr("text", ppl.Str("text", ""));
+                    outOp.payloadJson = npl.ToJson();
+                    outOp.invertJson = CollabDriverUtil.UpdateJsonInt(outOp.invertJson, "offset", rOff);
+                }
+            } else {
+                long pLen = (long)ppl.Int("len", 0);
+                if (pLen < 0L) { pLen = 0L; }
+                long pEnd = pOff + pLen;
+                long ovStart = pOff > rOff ? pOff : rOff;
+                long ovEnd = pEnd < rEnd ? pEnd : rEnd;
+                long ovLen = ovEnd > ovStart ? (ovEnd - ovStart) : 0L;
+                long newLen = pLen - ovLen;
+                if (newLen <= 0L) {
+                    outOp.opType = "docx.noop";
+                } else {
+                    long newOff = pOff >= rEnd ? (pOff - rLen) : (pOff > rOff ? rOff : pOff);
+                    JsonValue npl = JsonValue.NewObject();
+                    npl.PutInt("offset", newOff);
+                    npl.PutInt("len", newLen);
+                    outOp.payloadJson = npl.ToJson();
+                    if (ovLen > 0L && outOp.invertJson != null && outOp.invertJson != "") {
+                        JsonValue iv = CollabJsonUtil.SafeParse(outOp.invertJson);
+                        if (iv != null && iv.IsObject()) {
+                            string oldInvTxt = iv.Str("text", "");
+                            int relStart = (int)(ovStart - pOff);
+                            int relEnd = (int)(ovEnd - pOff);
+                            int totalCp = CollabDriverUtil.CpLen(oldInvTxt);
+                            if (relStart < 0) { relStart = 0; }
+                            if (relStart > totalCp) { relStart = totalCp; }
+                            if (relEnd < relStart) { relEnd = relStart; }
+                            if (relEnd > totalCp) { relEnd = totalCp; }
+                            int b0 = CollabDriverUtil.CpToByte(oldInvTxt, relStart);
+                            int b1 = CollabDriverUtil.CpToByte(oldInvTxt, relEnd);
+                            string trimmedInvTxt = oldInvTxt.Substring(0, b0) + oldInvTxt.Substring(b1);
+                            iv.Set("offset", JsonValue.NewInt(newOff));
+                            iv.Set("text", JsonValue.NewStr(trimmedInvTxt));
+                            outOp.invertJson = iv.ToJson();
+                        }
+                    } else {
+                        outOp.invertJson = CollabDriverUtil.UpdateJsonInt(outOp.invertJson, "offset", newOff);
+                    }
+                }
+            }
+        }
+        return outOp;
+    }
+
+    static string NormalizeParaScope(string scope) {
+        if (scope == null || scope == "") { return "0"; }
+        int idx = 0;
+        if (CollabDriverUtil.TryParseStrictNonNegInt(scope, out idx)) {
+            return idx.ToString();
+        }
+        return scope;
+    }
+
+    public override List<CollabOp> TransformOpSplit(CollabOp pendingOp, CollabOp appliedRemoteOp) {
+        List<CollabOp> res = new List<CollabOp>();
+        if (pendingOp == null || appliedRemoteOp == null) {
+            if (pendingOp != null) { res.Add(pendingOp); }
+            return res;
+        }
+        if (DocxCollabDriver.NormalizeParaScope(pendingOp.targetScope)
+            == DocxCollabDriver.NormalizeParaScope(appliedRemoteOp.targetScope)
+            && pendingOp.opType == "docx.delete_text"
+            && appliedRemoteOp.opType == "docx.insert_text") {
+            JsonValue rpl = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
+            JsonValue ppl = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
+            if (rpl != null && ppl != null && rpl.IsObject() && ppl.IsObject()) {
+                long rOff = (long)rpl.Int("offset", 0);
+                long rLen = (long)CollabDriverUtil.CpLen(rpl.Str("text", ""));
+                long pOff = (long)ppl.Int("offset", 0);
+                long pLen = (long)ppl.Int("len", 0);
+                if (rLen > 0L && pOff >= 0L && pLen > 0L && pOff < rOff && rOff < pOff + pLen) {
+                    long leftLen = rOff - pOff;
+                    long rightLen = pOff + pLen - rOff;
+                    string origInvTxt = "";
+                    if (pendingOp.invertJson != null && pendingOp.invertJson != "") {
+                        JsonValue iv = CollabJsonUtil.SafeParse(pendingOp.invertJson);
+                        if (iv != null && iv.IsObject()) { origInvTxt = iv.Str("text", ""); }
+                    }
+                    int splitByte = CollabDriverUtil.CpToByte(origInvTxt, (int)leftLen);
+                    // 高偏移段先删、低偏移段后删，避免先删低段导致高段坐标漂移，严格满足 TP1；#1/#2 防多重拆分 opId 碰撞。
+                    CollabOp hi = pendingOp.Clone();
+                    if (hi.opId != "") { hi.opId = hi.opId + "#1"; }
+                    JsonValue hiPl = JsonValue.NewObject();
+                    hiPl.PutInt("offset", rOff + rLen);
+                    hiPl.PutInt("len", rightLen);
+                    hi.payloadJson = hiPl.ToJson();
+                    if (origInvTxt != "") {
+                        JsonValue hiInv = JsonValue.NewObject();
+                        hiInv.PutInt("offset", rOff + rLen);
+                        string hiTxt = splitByte < origInvTxt.Length ? origInvTxt.Substring(splitByte) : "";
+                        hiInv.PutStr("text", hiTxt);
+                        hi.invertJson = hiInv.ToJson();
+                    }
+                    CollabOp lo = pendingOp.Clone();
+                    if (lo.opId != "") { lo.opId = lo.opId + "#2"; }
+                    JsonValue loPl = JsonValue.NewObject();
+                    loPl.PutInt("offset", pOff);
+                    loPl.PutInt("len", leftLen);
+                    lo.payloadJson = loPl.ToJson();
+                    if (origInvTxt != "") {
+                        JsonValue loInv = JsonValue.NewObject();
+                        loInv.PutInt("offset", pOff);
+                        loInv.PutStr("text", origInvTxt.Substring(0, splitByte));
+                        lo.invertJson = loInv.ToJson();
+                    }
+                    res.Add(hi);
+                    res.Add(lo);
+                    return res;
+                }
+            }
+        }
+        res.Add(this.TransformOp(pendingOp, appliedRemoteOp));
+        return res;
+    }
+}

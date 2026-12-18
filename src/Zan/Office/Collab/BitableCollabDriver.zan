@@ -1,0 +1,325 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+using Zan.Office.Core;
+using Zan.Office.Core.Commands;
+using Zan.Bitable.Core;
+using Zan.Xlsx;
+using Zan.Xlsx.Formula;
+using Zan.Pptx;
+using Zan.Docx;
+
+namespace Zan.Office.Collab;
+
+public class BitableCollabDriver : ICollabDocDriver {
+    public BitableBase doc;
+
+    public BitableCollabDriver(BitableBase doc) {
+        this.doc = doc == null ? new BitableBase("协同多维表") : doc;
+    }
+
+    public override CollabDocKind DocKind() { return CollabDocKind.Bitable; }
+
+    public override string ExportSnapshot() {
+        return BitableCodec.ToJson(this.doc);
+    }
+
+    public override bool ImportSnapshot(string snapshotData) {
+        string err = "";
+        BitableBase loaded = BitableCodec.FromJson(snapshotData, out err);
+        if (loaded == null) { return false; }
+        this.doc = loaded;
+        return true;
+    }
+
+    BitableTable ResolveTable(string tableId) {
+        if (this.doc == null) { return null; }
+        if (tableId != null && tableId != "") {
+            for (int i = 0; i < this.doc.tables.Count; i = i + 1) {
+                if (this.doc.tables[i].id == tableId) { return this.doc.tables[i]; }
+            }
+            return null;
+        }
+        return this.doc.ActiveTable();
+    }
+
+    public override CollabTargetMeta ExtractTargetMeta(CollabOp op) {
+        CollabTargetMeta meta = new CollabTargetMeta();
+        if (op == null) { return meta; }
+        meta.isStructuralOp = CollabPermissionEngine.IsStructuralOpType(op.opType);
+        BitableTable tbl = this.ResolveTable(op.targetScope);
+        if (tbl != null) { meta.resolvedScope = tbl.id; }
+        if (tbl == null || op.targetId == "") { return meta; }
+        BitableRecord rec = tbl.GetRecord(op.targetId);
+        if (rec != null) {
+            for (int i = 0; i < tbl.fields.Count; i = i + 1) {
+                FieldDef f = tbl.fields[i];
+                CellData cd = rec.GetCell(f.id);
+                if (cd != null && cd.hasValue) {
+                    meta.fieldValues[f.id] = cd.DisplayText(f);
+                }
+            }
+        }
+        return meta;
+    }
+
+    public override CollabApplyResult ApplyOp(CollabOp op) {
+        if (op == null || this.doc == null) { return CollabApplyResult.Fail("空操作或文档"); }
+        BitableTable tbl = this.ResolveTable(op.targetScope);
+        if (tbl == null) { return CollabApplyResult.Fail("目标数据表不存在：" + op.targetScope); }
+        bool plOk = false;
+        JsonValue pl = CollabJsonUtil.SafeParseObjectOrEmpty(op.payloadJson, out plOk);
+        if (!plOk || pl == null) { return CollabApplyResult.Fail("操作载荷 JSON 无效"); }
+
+        if (op.opType == "bitable.set_cell") {
+            BitableRecord rec = tbl.GetRecord(op.targetId);
+            FieldDef f = tbl.GetField(op.fieldOrProp);
+            if (rec == null || f == null) { return CollabApplyResult.Fail("记录或字段不存在"); }
+            CellData oldCd = rec.GetCell(f.id);
+            string oldRaw = "";
+            bool hadOld = (oldCd != null && oldCd.hasValue);
+            if (hadOld && oldCd != null) {
+                oldRaw = f.kind == FieldKind.Number ? NumText.Encode(oldCd.number) : oldCd.DisplayText(f);
+            }
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutBool("had", hadOld);
+            inv.PutStr("value", oldRaw);
+
+            bool clear = pl.Bool("clear", false) || pl.Bool("redacted", false);
+            if (clear) {
+                rec.SetCell(f.id, CellData.Empty());
+            } else {
+                string val = pl.Str("value", "");
+                rec.SetCell(f.id, CellData.ParseInput(f, val));
+            }
+            BitableFormulaEngine.RecalcAll(tbl);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        if (op.opType == "bitable.add_record") {
+            string rid = op.targetId;
+            if (rid == "" || tbl.GetRecord(rid) != null) {
+                BitableRecord added = tbl.AddRecord();
+                rid = added.id;
+                op.targetId = rid;
+            } else {
+                BitableRecord nr = new BitableRecord(rid);
+                tbl.records.Add(nr);
+                tbl.RebuildIndexes();
+            }
+            BitableRecord rec = tbl.GetRecord(rid);
+            JsonValue cells = pl.Get("cells");
+            if (rec != null && cells != null && cells.IsObject() && cells.keys != null) {
+                for (int i = 0; i < cells.keys.Count; i = i + 1) {
+                    FieldDef f = tbl.GetField(cells.keys[i]);
+                    if (f != null) {
+                        rec.SetCell(f.id, CellData.ParseInput(f, cells.vals[i].AsString("")));
+                    }
+                }
+            }
+            BitableFormulaEngine.RecalcAll(tbl);
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutStr("recordId", rid);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        if (op.opType == "bitable.delete_record") {
+            BitableRecord rec = tbl.GetRecord(op.targetId);
+            if (rec == null) { return CollabApplyResult.Fail("记录不存在"); }
+            JsonValue inv = JsonValue.NewObject();
+            JsonValue cells = JsonValue.NewObject();
+            for (int i = 0; i < tbl.fields.Count; i = i + 1) {
+                FieldDef f = tbl.fields[i];
+                CellData cd = rec.GetCell(f.id);
+                if (cd != null && cd.hasValue) {
+                    cells.PutStr(f.id, f.kind == FieldKind.Number ? NumText.Encode(cd.number) : cd.DisplayText(f));
+                }
+            }
+            inv.Put("cells", cells);
+            tbl.DeleteRecord(rec.id);
+            BitableFormulaEngine.RecalcAll(tbl);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        if (op.opType == "bitable.add_field") {
+            string fid = op.targetId;
+            string fname = pl.Str("name", "新字段");
+            FieldKind kind = FieldKindUtil.FromInt(pl.Int("kind", 0));
+            if (fid != "" && tbl.GetField(fid) == null && tbl.FindFieldByName(fname) == null) {
+                FieldDef nf = new FieldDef(fid, fname, kind);
+                nf.formula = pl.Str("formula", "");
+                tbl.fields.Add(nf);
+                tbl.RebuildIndexes();
+            } else {
+                FieldDef added = tbl.AddField(fname, kind);
+                added.formula = pl.Str("formula", "");
+                op.targetId = added.id;
+                op.fieldOrProp = added.id;
+            }
+            BitableFormulaEngine.RecalcAll(tbl);
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutStr("fieldId", op.targetId);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        if (op.opType == "bitable.rename_field") {
+            FieldDef f = tbl.GetField(op.fieldOrProp != "" ? op.fieldOrProp : op.targetId);
+            if (f == null) { return CollabApplyResult.Fail("字段不存在"); }
+            string oldName = f.name;
+            string newName = pl.Str("name", "");
+            if (!tbl.RenameField(f.id, newName)) {
+                return CollabApplyResult.Fail("重命名失败或字段名重复");
+            }
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutStr("name", oldName);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        if (op.opType == "bitable.resize_field") {
+            FieldDef f = tbl.GetField(op.fieldOrProp != "" ? op.fieldOrProp : op.targetId);
+            if (f == null) { return CollabApplyResult.Fail("字段不存在"); }
+            int oldW = f.widthPx;
+            int nw = pl.Int("widthPx", oldW);
+            if (nw < 72) { nw = 72; }
+            if (nw > 640) { nw = 640; }
+            f.widthPx = nw;
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutInt("widthPx", (long)oldW);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        if (op.opType == "bitable.delete_field") {
+            string fid = op.fieldOrProp != "" ? op.fieldOrProp : op.targetId;
+            FieldDef f = tbl.GetField(fid);
+            if (f == null) { return CollabApplyResult.Fail("字段不存在"); }
+            if (!tbl.RemoveField(fid)) { return CollabApplyResult.Fail("主字段或唯一字段不可删除"); }
+            BitableFormulaEngine.RecalcAll(tbl);
+            // 删字段会移除所有记录该列数据及下拉/关联元数据，非无损可逆：返回空 invertJson，使 OpReject 走全量快照重同步且禁伪造空字段撤销。
+            return CollabApplyResult.Ok("");
+        }
+
+        if (op.opType == "bitable.set_formula") {
+            string fid = op.fieldOrProp != "" ? op.fieldOrProp : op.targetId;
+            FieldDef f = tbl.GetField(fid);
+            if (f == null || f.kind != FieldKind.Formula) {
+                return CollabApplyResult.Fail("公式字段不存在：" + fid);
+            }
+            string oldFormula = f.formula == null ? "" : f.formula;
+            string nextFormula = pl.Str("formula", "");
+            f.formula = nextFormula == null ? "" : nextFormula.Trim();
+            BitableFormulaEngine.RecalcAll(tbl);
+            if (this.doc.HasAnyRelationFields()) { this.doc.RecalcRelations(); }
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutStr("formula", oldFormula);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        if (op.opType == "bitable.add_comment") {
+            BitableRecord rec = tbl.GetRecord(op.targetId);
+            if (rec == null) { return CollabApplyResult.Fail("记录不存在：" + op.targetId); }
+            string author = pl.Str("author", op.userId != "" ? op.userId : "协作者");
+            string body = pl.Str("body", "");
+            if (body.Trim() == "") { return CollabApplyResult.Fail("评论内容不能为空"); }
+            BitableComment cm = this.doc.AddRecordComment(tbl.id, rec.id, author, body);
+            if (cm == null) { return CollabApplyResult.Fail("发表评论失败"); }
+            JsonValue inv = JsonValue.NewObject();
+            inv.PutStr("commentId", cm.id);
+            return CollabApplyResult.Ok(inv.ToJson());
+        }
+
+        return CollabApplyResult.Fail("未知 Bitable 操作类型：" + op.opType);
+    }
+
+    public override bool ApplyInvert(CollabOp op) {
+        if (op == null || this.doc == null) { return false; }
+        BitableTable tbl = this.ResolveTable(op.targetScope);
+        if (tbl == null) { return false; }
+        bool invOk = false;
+        JsonValue inv = CollabJsonUtil.SafeParseObjectOrEmpty(op.invertJson, out invOk);
+        if (!invOk || inv == null || !inv.IsObject()) { return false; }
+
+        if (op.opType == "bitable.set_cell") {
+            BitableRecord rec = tbl.GetRecord(op.targetId);
+            FieldDef f = tbl.GetField(op.fieldOrProp);
+            if (rec == null || f == null) { return false; }
+            if (!inv.Bool("had", false)) {
+                rec.SetCell(f.id, CellData.Empty());
+            } else {
+                rec.SetCell(f.id, CellData.ParseInput(f, inv.Str("value", "")));
+            }
+            BitableFormulaEngine.RecalcAll(tbl);
+            return true;
+        }
+        if (op.opType == "bitable.add_record") {
+            bool ok = tbl.DeleteRecord(inv.Str("recordId", op.targetId));
+            BitableFormulaEngine.RecalcAll(tbl);
+            return ok;
+        }
+        if (op.opType == "bitable.delete_record") {
+            if (tbl.GetRecord(op.targetId) == null) {
+                BitableRecord nr = new BitableRecord(op.targetId);
+                tbl.records.Add(nr);
+                tbl.RebuildIndexes();
+            }
+            BitableRecord rec = tbl.GetRecord(op.targetId);
+            JsonValue cells = inv.Get("cells");
+            if (rec != null && cells != null && cells.IsObject() && cells.keys != null) {
+                for (int i = 0; i < cells.keys.Count; i = i + 1) {
+                    FieldDef f = tbl.GetField(cells.keys[i]);
+                    if (f != null) {
+                        rec.SetCell(f.id, CellData.ParseInput(f, cells.vals[i].AsString("")));
+                    }
+                }
+            }
+            BitableFormulaEngine.RecalcAll(tbl);
+            return true;
+        }
+        if (op.opType == "bitable.add_field") {
+            bool ok = tbl.RemoveField(inv.Str("fieldId", op.targetId));
+            BitableFormulaEngine.RecalcAll(tbl);
+            return ok;
+        }
+        if (op.opType == "bitable.rename_field") {
+            return tbl.RenameField(op.fieldOrProp != "" ? op.fieldOrProp : op.targetId, inv.Str("name", ""));
+        }
+        if (op.opType == "bitable.resize_field") {
+            FieldDef f = tbl.GetField(op.fieldOrProp != "" ? op.fieldOrProp : op.targetId);
+            if (f == null) { return false; }
+            f.widthPx = inv.Int("widthPx", 140);
+            return true;
+        }
+        if (op.opType == "bitable.delete_field") {
+            FieldDef nf = new FieldDef(
+                op.fieldOrProp != "" ? op.fieldOrProp : op.targetId,
+                inv.Str("name", "恢复字段"),
+                FieldKindUtil.FromInt(inv.Int("kind", 0))
+            );
+            nf.formula = inv.Str("formula", "");
+            tbl.fields.Add(nf);
+            tbl.RebuildIndexes();
+            BitableFormulaEngine.RecalcAll(tbl);
+            return true;
+        }
+        if (op.opType == "bitable.set_formula") {
+            string fid = op.fieldOrProp != "" ? op.fieldOrProp : op.targetId;
+            FieldDef f = tbl.GetField(fid);
+            if (f == null || f.kind != FieldKind.Formula) { return false; }
+            f.formula = inv.Str("formula", "");
+            BitableFormulaEngine.RecalcAll(tbl);
+            if (this.doc.HasAnyRelationFields()) { this.doc.RecalcRelations(); }
+            return true;
+        }
+        if (op.opType == "bitable.add_comment") {
+            return this.doc.DeleteRecordComment(tbl.id, op.targetId, inv.Str("commentId", ""));
+        }
+        return false;
+    }
+
+    public override CollabOp TransformOp(CollabOp pendingOp, CollabOp appliedRemoteOp) {
+        // Bitable 采用键控实体（recordId + fieldId），插入/重命名互不偏移坐标；
+        // 若同记录同字段并发写，采用服务端后到胜出（LWW），无需坐标变换。
+        return pendingOp;
+    }
+}
+
+// 2. Excel 电子表格协同驱动（单元格/样式内容去重/行列插删 OT 坐标变换/合并区 + xlsx 二进制快照）。
