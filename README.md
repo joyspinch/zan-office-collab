@@ -15,7 +15,7 @@ Headless 通用多人协同办公与权限裁决框架（零 `Zan.Gui` 依赖、
 
 `XlsxCollabDriver` 在接入工作簿、加载快照和增删行列后重建公式依赖图。`xlsx.set_cell`、撤销、重做及单格拒绝回滚都会更新计算结果。修改或清除公式时会更新依赖关系。只改值时会重算相关后继和引擎标记的易失公式。各端使用本机 `Zan.Xlsx.Formula` 引擎，支持的函数以该引擎为准。时间、随机数等易失函数的结果可能因端而异。
 
-多个客户端写同一格时，以服务端提交顺序为准。收到另一端的写入后，客户端保留自己尚待提交的最后一个值，第一笔在途修改的撤销基准更新为对方刚写入的值。已被对方覆盖的同格个人撤销和重做记录失效。其他工作表或其他单元格的历史保留。DataTable 自己的撤销入口会额外校验当前值，使用方式见 [Office 适配层](../Zan.Gui.DataTable.Office/README.md)。
+多个客户端写同一格时，以服务端提交顺序为准。收到另一端的写入后，客户端保留自己尚待提交的最后一个值，第一笔在途修改的撤销基准更新为对方刚写入的值。已被对方覆盖的同格个人撤销和重做记录失效。其他工作表或其他单元格的历史保留。DataTable 自己的撤销入口会额外校验当前值，使用方式见 `Office 适配层` (`github:joyspinch/zan-gui-datatable-office`: `README.md`)。
 
 ### 同一工作表上的原子值写入
 
@@ -95,4 +95,4 @@ using (FileCollabOutbox store = new FileCollabOutbox(path)) {
 
 校验失败或重试耗尽时，客户端保留当前文档和待发队列，设置 `needsRejoin` 和 `lastError`。宿主可在连接恢复后调用 `Join()`。
 
-[驱动性能测试](../../tests/perf/gui/datatable_office_calc.zan) 分开计量 10,000 个独立公式的初次计算，以及 1,000 次逐格写入和结果校验。双端传输验证见 [WebSocket 回环测试](../../tests/perf/gui/datatable_collab.zan)。
+`驱动性能测试` (`github:joyspinch/zan-lang`: `tests/perf/gui/datatable_office_calc.zan`) 分开计量 10,000 个独立公式的初次计算，以及 1,000 次逐格写入和结果校验。双端传输验证见 `WebSocket 回环测试` (`github:joyspinch/zan-lang`: `tests/perf/gui/datatable_collab.zan`)。
