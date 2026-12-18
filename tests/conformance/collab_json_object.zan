@@ -1,0 +1,12 @@
+using System;
+using Zan.Office.Collab;
+
+class Program {
+    static void Main() {
+        bool ok = false;
+        CollabJsonUtil.SafeParseObjectOrEmpty("", out ok);
+        Console.WriteLine(ok);
+        CollabJsonUtil.SafeParseObjectOrEmpty("[]", out ok);
+        Console.WriteLine(ok);
+    }
+}

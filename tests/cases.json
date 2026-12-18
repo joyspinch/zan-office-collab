@@ -1,0 +1,7 @@
+{
+  "collab_json_object": {
+    "arc": true,
+    "out": "tests/conformance/collab_json_object.out",
+    "src": "tests/conformance/collab_json_object.zan"
+  }
+}
