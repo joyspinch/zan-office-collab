@@ -34,7 +34,7 @@ public class DocxCollabDriver : ICollabDocDriver {
 
     public override bool ImportSnapshot(string snapshotData) {
         if (snapshotData == null || snapshotData == "") { return false; }
-        byte[] bytes = null;
+        byte[]? bytes = null;
         try {
             bytes = Convert.FromBase64String(snapshotData);
         } catch (Exception ex) {
