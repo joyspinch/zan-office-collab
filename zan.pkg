@@ -5,7 +5,7 @@ description = "Headless multi-user real-time collaboration engine for Zan (Xlsx/
 author = "Zan Team"
 license = "MIT"
 catalog = "Zan.Office.Collab"
-capabilities = ["File", "Native"]
+capabilities = ["File"]
 
 [dependencies]
 Zan.Bitable.Core = { version = "^1.0.0", source = "github:joyspinch/zan-bitable-core#main" }
