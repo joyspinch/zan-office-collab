@@ -48,15 +48,12 @@ public class FileCollabOutbox : CollabOutbox, IDisposable {
         if (op == null || op.clientId != this.clientId || op.userId != this.userId || op.docKind != this.kind
             || op.opId == "" || op.opType == "" || CollabOp.IsNoopType(op.opType) || op.seq <= previous
             || op.seq >= 9223372036854775805L || op.baseRev < 0L || op.serverRev != 0L) { return false; }
-        JsonValue payload = CollabJsonUtil.SafeParse(op.payloadJson);
-        return payload != null && payload.IsObject();
+        return CollabJsonUtil.IsJsonObject(op.payloadJson);
     }
 
     // 不持久化权限、认证信息、工作簿和历史逆值。重放时由驱动重新生成逆操作。
     private static string Record(CollabOp op) {
-        CollabOp entry = op.Clone();
-        entry.invertJson = "{}";
-        return entry.ToJsonValue().ToJson();
+        return op.ToRecordJson();
     }
 
     public override bool Open(string roomId, string docId, string clientId, string userId,
@@ -70,14 +67,16 @@ public class FileCollabOutbox : CollabOutbox, IDisposable {
         this.clientId = clientId;
         this.userId = userId;
         this.kind = kind;
-        JsonValue scope = JsonValue.NewObject();
-        scope.PutInt("format", 1L);
-        scope.PutStr("roomId", roomId);
-        scope.PutStr("docId", docId);
-        scope.PutStr("clientId", clientId);
-        scope.PutStr("userId", userId);
-        scope.PutInt("docKind", (long)((int)kind));
-        this.header = scope.ToJson() + "\n";
+        JsonWriter hw = new JsonWriter();
+        hw.Obj()
+            .Set("format", 1L)
+            .Set("roomId", roomId == null ? "" : roomId)
+            .Set("docId", docId == null ? "" : docId)
+            .Set("clientId", clientId == null ? "" : clientId)
+            .Set("userId", userId == null ? "" : userId)
+            .Set("docKind", (long)((int)kind))
+        .EndObj();
+        this.header = hw.ToJson() + "\n";
         try {
             string holder = "";
             this.editLock = OfficeEditLock.TryAcquire(this.path, "Collab", out holder);
@@ -97,7 +96,7 @@ public class FileCollabOutbox : CollabOutbox, IDisposable {
                 string json = data.Substring(start + prefix, i - start - prefix);
                 previous = FileCollabOutbox.Digest(previous, json);
                 if (data.Substring(start, prefix) != previous + "\t") { return this.Fail("待发日志校验失败"); }
-                CollabOp op = CollabOp.FromJsonValue(CollabJsonUtil.SafeParse(json));
+                CollabOp op = CollabOp.FromJson(json);
                 if (op == null || !this.Valid(op, seq) || this.ids.Contains(op.opId)) { return this.Fail("待发操作无效或重复"); }
                 this.ids.Add(op.opId);
                 loaded.Add(op);

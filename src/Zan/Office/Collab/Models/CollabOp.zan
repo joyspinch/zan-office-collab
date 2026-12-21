@@ -1,0 +1,144 @@
+using System;
+using Zan.Json;
+
+namespace Zan.Office.Collab;
+
+// 统一原子协同操作（可序列化、可求逆、可做 OT 变换）。
+public class CollabOp {
+    public string opId;          // 全局唯一幂等键（clientId + seq）
+    public string clientId;
+    public string userId;
+    public long seq;             // 客户端单调序号
+    public long baseRev;         // 提交时客户端持有的全局版本号
+    public long serverRev;       // 服务端定序分配后的全局版本号（0=尚未定序）
+    public CollabDocKind docKind;
+    public string opType;        // 如 "bitable.set_cell", "xlsx.insert_rows", "pptx.move_shape", "docx.insert_text"
+    public string targetScope;   // 表/页/节 ID（如 tableId, sheetId, slideIdx, paraIdx）
+    public string targetId;      // 记录/格/形状 ID（如 recordId, "B3", shapeId）
+    public string fieldOrProp;   // 字段 ID / 属性名（如 fieldId, "fill", "text"）
+    public string payloadJson;   // 正向变更负载（JSON 对象字符串）
+    public string invertJson;    // 逆向变更负载（JSON 对象字符串，供本地撤销或 OP_REJECT 回滚）
+    public long timestampMs;
+
+    // 撤销历史会反复与远端写入比较，仅按需缓存批次坐标。换载荷后重新解析。
+    private string indexedPayload;
+    private XlsxCellBatch indexedCells;
+
+    internal XlsxCellBatch BatchTargets() {
+        if (this.indexedCells == null || this.indexedPayload != this.payloadJson) {
+            this.indexedCells = XlsxCellBatch.Targets(this.payloadJson);
+            this.indexedPayload = this.payloadJson;
+        }
+        return this.indexedCells;
+    }
+
+    public CollabOp() {
+        this.opId = "";
+        this.clientId = "";
+        this.userId = "";
+        this.seq = 0L;
+        this.baseRev = 0L;
+        this.serverRev = 0L;
+        this.docKind = CollabDocKind.Bitable;
+        this.opType = "";
+        this.targetScope = "";
+        this.targetId = "";
+        this.fieldOrProp = "";
+        this.payloadJson = "{}";
+        this.invertJson = "{}";
+        this.timestampMs = 0L;
+    }
+
+    public static bool IsNoopType(string opType) {
+        return opType == "xlsx.noop" || opType == "docx.noop"
+            || opType == "pptx.noop" || opType == "bitable.noop";
+    }
+
+    public CollabOp Clone() {
+        CollabOp c = new CollabOp();
+        c.opId = this.opId;
+        c.clientId = this.clientId;
+        c.userId = this.userId;
+        c.seq = this.seq;
+        c.baseRev = this.baseRev;
+        c.serverRev = this.serverRev;
+        c.docKind = this.docKind;
+        c.opType = this.opType;
+        c.targetScope = this.targetScope;
+        c.targetId = this.targetId;
+        c.fieldOrProp = this.fieldOrProp;
+        c.payloadJson = this.payloadJson;
+        c.invertJson = this.invertJson;
+        c.timestampMs = this.timestampMs;
+        return c;
+    }
+
+    public void WriteJson(JsonWriter w) {
+        this.WriteJsonCore(w, this.invertJson == null ? "{}" : this.invertJson);
+    }
+
+    // 待发日志专用：直接写出空逆操作 "{}"，免去 Clone + 中间 DOM 分配。
+    public void WriteRecordJson(JsonWriter w) {
+        this.WriteJsonCore(w, "{}");
+    }
+
+    private void WriteJsonCore(JsonWriter w, string inv) {
+        w.Obj()
+            .Set("opId", this.opId == null ? "" : this.opId)
+            .Set("clientId", this.clientId == null ? "" : this.clientId)
+            .Set("userId", this.userId == null ? "" : this.userId)
+            .Set("seq", this.seq)
+            .Set("baseRev", this.baseRev)
+            .Set("serverRev", this.serverRev)
+            .Set("docKind", (long)((int)this.docKind))
+            .Set("opType", this.opType == null ? "" : this.opType)
+            .Set("targetScope", this.targetScope == null ? "" : this.targetScope)
+            .Set("targetId", this.targetId == null ? "" : this.targetId)
+            .Set("fieldOrProp", this.fieldOrProp == null ? "" : this.fieldOrProp)
+            .Set("payloadJson", this.payloadJson == null ? "{}" : this.payloadJson)
+            .Set("invertJson", inv)
+            .Set("timestampMs", this.timestampMs)
+        .EndObj();
+    }
+
+    public string ToJson() {
+        JsonWriter w = new JsonWriter();
+        this.WriteJson(w);
+        return w.ToJson();
+    }
+
+    public string ToRecordJson() {
+        JsonWriter w = new JsonWriter();
+        this.WriteRecordJson(w);
+        return w.ToJson();
+    }
+
+    public static CollabOp FromDoc(JsonDoc doc, int slot) {
+        if (doc == null || slot < 0 || doc.KindAt(slot) != 5) { return null; }
+        CollabOp op = new CollabOp();
+        op.opId = doc.Str(slot, "opId", "");
+        op.clientId = doc.Str(slot, "clientId", "");
+        op.userId = doc.Str(slot, "userId", "");
+        op.seq = doc.Long(slot, "seq", 0L);
+        op.baseRev = doc.Long(slot, "baseRev", 0L);
+        op.serverRev = doc.Long(slot, "serverRev", 0L);
+        op.docKind = CollabJsonUtil.DocKindOf(doc.Int(slot, "docKind", 2));
+        op.opType = doc.Str(slot, "opType", "");
+        op.targetScope = doc.Str(slot, "targetScope", "");
+        op.targetId = doc.Str(slot, "targetId", "");
+        op.fieldOrProp = doc.Str(slot, "fieldOrProp", "");
+        op.payloadJson = doc.Str(slot, "payloadJson", "{}");
+        op.invertJson = doc.Str(slot, "invertJson", "{}");
+        op.timestampMs = doc.Long(slot, "timestampMs", 0L);
+        return op;
+    }
+
+    public static CollabOp FromJson(string jsonText) {
+        if (jsonText == null || jsonText.Length == 0) { return null; }
+        try {
+            return JsonDoc.ParseScoped<CollabOp>(jsonText, doc => CollabOp.FromDoc(doc, doc.root));
+        } catch (Exception) {
+            return null;
+        }
+    }
+}

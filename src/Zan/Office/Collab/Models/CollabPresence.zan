@@ -1,0 +1,88 @@
+using System;
+using Zan.Json;
+
+namespace Zan.Office.Collab;
+
+// 实时协作者感知信息（光标 / 选区 / 正在编辑的软锁对象，不入 OpLog）。
+public class CollabPresence {
+    public string clientId;
+    public string userId;
+    public string userName;
+    public int colorArgb;
+    public CollabDocKind docKind;
+    public string scopeId;        // sheetId / tableId / slideIdx
+    public string cursorRef;      // 如 "B3" / "rec_1:fld_2" / "para=2,cp=5" / "shape=101"
+    public string selectionRef;   // 如 "B3:D5"
+    public string editingLockId;  // 正在独占编辑的对象（如 PPT shapeId 或 Bitable cell key）
+    public long updatedAtMs;
+
+    public CollabPresence() {
+        this.clientId = "";
+        this.userId = "";
+        this.userName = "";
+        this.colorArgb = (int)0xFF2563EB;
+        this.docKind = CollabDocKind.Bitable;
+        this.scopeId = "";
+        this.cursorRef = "";
+        this.selectionRef = "";
+        this.editingLockId = "";
+        this.updatedAtMs = 0L;
+    }
+
+    public CollabPresence Clone() {
+        CollabPresence p = new CollabPresence();
+        p.clientId = this.clientId;
+        p.userId = this.userId;
+        p.userName = this.userName;
+        p.colorArgb = this.colorArgb;
+        p.docKind = this.docKind;
+        p.scopeId = this.scopeId;
+        p.cursorRef = this.cursorRef;
+        p.selectionRef = this.selectionRef;
+        p.editingLockId = this.editingLockId;
+        p.updatedAtMs = this.updatedAtMs;
+        return p;
+    }
+
+    public void WriteJson(JsonWriter w) {
+        w.Obj()
+            .Set("clientId", this.clientId == null ? "" : this.clientId)
+            .Set("userId", this.userId == null ? "" : this.userId)
+            .Set("userName", this.userName == null ? "" : this.userName)
+            .Set("colorArgb", (long)this.colorArgb)
+            .Set("docKind", (long)((int)this.docKind))
+            .Set("scopeId", this.scopeId == null ? "" : this.scopeId)
+            .Set("cursorRef", this.cursorRef == null ? "" : this.cursorRef)
+            .Set("selectionRef", this.selectionRef == null ? "" : this.selectionRef)
+            .Set("editingLockId", this.editingLockId == null ? "" : this.editingLockId)
+            .Set("updatedAtMs", this.updatedAtMs)
+        .EndObj();
+    }
+
+    public static CollabPresence FromDoc(JsonDoc doc, int slot) {
+        if (doc == null || slot < 0 || doc.KindAt(slot) != 5) { return null; }
+        CollabPresence p = new CollabPresence();
+        p.clientId = doc.Str(slot, "clientId", "");
+        p.userId = doc.Str(slot, "userId", "");
+        p.userName = doc.Str(slot, "userName", "");
+        p.colorArgb = doc.Int(slot, "colorArgb", (int)0xFF2563EB);
+        p.docKind = CollabJsonUtil.DocKindOf(doc.Int(slot, "docKind", 2));
+        p.scopeId = doc.Str(slot, "scopeId", "");
+        p.cursorRef = doc.Str(slot, "cursorRef", "");
+        p.selectionRef = doc.Str(slot, "selectionRef", "");
+        p.editingLockId = doc.Str(slot, "editingLockId", "");
+        p.updatedAtMs = doc.Long(slot, "updatedAtMs", 0L);
+        return p;
+    }
+
+    public static int PaletteColor(int idx) {
+        int m = idx < 0 ? (0 - idx) : idx;
+        m = m % 6;
+        if (m == 0) { return (int)0xFF2563EB; }
+        if (m == 1) { return (int)0xFF059669; }
+        if (m == 2) { return (int)0xFFD97706; }
+        if (m == 3) { return (int)0xFFDC2626; }
+        if (m == 4) { return (int)0xFF7C3AED; }
+        return (int)0xFF0891B2;
+    }
+}

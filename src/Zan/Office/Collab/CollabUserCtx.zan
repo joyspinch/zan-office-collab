@@ -106,38 +106,38 @@ public class CollabScopeRule {
         return r;
     }
 
-    public JsonValue ToJsonValue() {
-        JsonValue jo = JsonValue.NewObject();
-        jo.PutInt("scopeKind", (long)((int)this.scopeKind));
-        jo.PutStr("targetScope", this.targetScope);
-        jo.PutStr("targetId", this.targetId);
-        jo.PutStr("rangeA1", this.rangeA1);
-        jo.PutStr("ownerFieldId", this.ownerFieldId);
-        jo.PutStr("matchValue", this.matchValue);
-        jo.PutInt("allowBits", (long)this.allowBits);
-        jo.PutInt("denyBits", (long)this.denyBits);
-        jo.PutBool("hidden", this.hidden);
-        return jo;
+    public void WriteJson(JsonWriter w) {
+        w.Obj()
+            .Set("scopeKind", (long)((int)this.scopeKind))
+            .Set("targetScope", this.targetScope == null ? "" : this.targetScope)
+            .Set("targetId", this.targetId == null ? "" : this.targetId)
+            .Set("rangeA1", this.rangeA1 == null ? "" : this.rangeA1)
+            .Set("ownerFieldId", this.ownerFieldId == null ? "" : this.ownerFieldId)
+            .Set("matchValue", this.matchValue == null ? "" : this.matchValue)
+            .Set("allowBits", (long)this.allowBits)
+            .Set("denyBits", (long)this.denyBits)
+            .Set("hidden", this.hidden)
+        .EndObj();
     }
 
-    public static CollabScopeRule FromJsonValue(JsonValue jo) {
-        if (jo == null || !jo.IsObject()) { return null; }
+    public static CollabScopeRule FromDoc(JsonDoc doc, int slot) {
+        if (doc == null || slot < 0 || doc.KindAt(slot) != 5) { return null; }
         CollabScopeRule r = new CollabScopeRule();
-        int sk = jo.Int("scopeKind", 0);
+        int sk = doc.Int(slot, "scopeKind", 0);
         if (sk == 1) { r.scopeKind = CollabScopeKind.SheetRange; }
         else if (sk == 2) { r.scopeKind = CollabScopeKind.BitableField; }
         else if (sk == 3) { r.scopeKind = CollabScopeKind.BitableRowOwner; }
         else if (sk == 4) { r.scopeKind = CollabScopeKind.DocSection; }
         else if (sk == 5) { r.scopeKind = CollabScopeKind.SlideObject; }
         else { r.scopeKind = CollabScopeKind.Doc; }
-        r.targetScope = jo.Str("targetScope", "");
-        r.targetId = jo.Str("targetId", "");
-        r.rangeA1 = jo.Str("rangeA1", "");
-        r.ownerFieldId = jo.Str("ownerFieldId", "");
-        r.matchValue = jo.Str("matchValue", "");
-        r.allowBits = jo.Int("allowBits", 0);
-        r.denyBits = jo.Int("denyBits", 0);
-        r.hidden = jo.Bool("hidden", false);
+        r.targetScope = doc.Str(slot, "targetScope", "");
+        r.targetId = doc.Str(slot, "targetId", "");
+        r.rangeA1 = doc.Str(slot, "rangeA1", "");
+        r.ownerFieldId = doc.Str(slot, "ownerFieldId", "");
+        r.matchValue = doc.Str(slot, "matchValue", "");
+        r.allowBits = doc.Int(slot, "allowBits", 0);
+        r.denyBits = doc.Int(slot, "denyBits", 0);
+        r.hidden = doc.Bool(slot, "hidden", false);
         return r;
     }
 }
@@ -178,51 +178,69 @@ public class CollabUserCtx {
     }
 
     public string EncodeJson() {
-        JsonValue jo = JsonValue.NewObject();
-        jo.PutStr("userId", this.userId);
-        jo.PutStr("userName", this.userName);
-        jo.PutStr("deptId", this.deptId);
+        JsonWriter w = new JsonWriter();
+        w.Obj()
+            .Set("userId", this.userId == null ? "" : this.userId)
+            .Set("userName", this.userName == null ? "" : this.userName)
+            .Set("deptId", this.deptId == null ? "" : this.deptId);
         if (this.authToken != null && this.authToken != "") {
-            jo.PutStr("authToken", this.authToken);
+            w.Set("authToken", this.authToken);
         }
-        jo.PutInt("baseBits", (long)this.baseBits);
-        JsonValue rs = JsonValue.NewArray();
-        for (int i = 0; i < this.roles.Count; i = i + 1) {
-            rs.AppendStr(this.roles[i]);
+        w.Set("baseBits", (long)this.baseBits);
+        w.Arr("roles");
+        if (this.roles != null) {
+            for (int i = 0; i < this.roles.Count; i = i + 1) {
+                w.Val(this.roles[i] == null ? "" : this.roles[i]);
+            }
         }
-        jo.Put("roles", rs);
-        JsonValue arr = JsonValue.NewArray();
-        for (int i = 0; i < this.rules.Count; i = i + 1) {
-            arr.Append(this.rules[i].ToJsonValue());
+        w.EndArr();
+        w.Arr("rules");
+        if (this.rules != null) {
+            for (int i = 0; i < this.rules.Count; i = i + 1) {
+                if (this.rules[i] != null) { this.rules[i].WriteJson(w); }
+            }
         }
-        jo.Put("rules", arr);
-        return jo.ToJson();
+        w.EndArr().EndObj();
+        return w.ToJson();
     }
 
     public static CollabUserCtx DecodeJson(string jsonText) {
-        JsonValue jo = CollabJsonUtil.SafeParse(jsonText);
-        if (jo == null || !jo.IsObject()) { return null; }
-        CollabUserCtx ctx = new CollabUserCtx(
-            jo.Str("userId", ""),
-            jo.Str("userName", ""),
-            jo.Int("baseBits", CollabPermBits.RoleViewer)
-        );
-        ctx.deptId = jo.Str("deptId", "");
-        ctx.authToken = jo.Str("authToken", "");
-        JsonValue rs = jo.Get("roles");
-        if (rs != null && rs.IsArray() && rs.items != null) {
-            for (int i = 0; i < rs.items.Count; i = i + 1) {
-                ctx.roles.Add(rs.items[i].AsString(""));
-            }
+        if (jsonText == null || jsonText.Length == 0) { return null; }
+        try {
+            return JsonDoc.ParseScoped<CollabUserCtx>(jsonText, doc => {
+                if (doc == null || doc.root < 0 || doc.KindAt(doc.root) != 5) { return null; }
+                int r = doc.root;
+                CollabUserCtx ctx = new CollabUserCtx(
+                    doc.Str(r, "userId", ""),
+                    doc.Str(r, "userName", ""),
+                    doc.Int(r, "baseBits", CollabPermBits.RoleViewer)
+                );
+                ctx.deptId = doc.Str(r, "deptId", "");
+                ctx.authToken = doc.Str(r, "authToken", "");
+                int rsSlot = doc.Get(r, "roles");
+                if (rsSlot >= 0 && doc.KindAt(rsSlot) == 4) {
+                    int n = doc.Count(rsSlot);
+                    int c = doc.FirstChild(rsSlot);
+                    for (int i = 0; i < n && c >= 0; i = i + 1) {
+                        ctx.roles.Add(doc.StrAt(c, ""));
+                        c = doc.NextSibling(c);
+                    }
+                }
+                int arrSlot = doc.Get(r, "rules");
+                if (arrSlot >= 0 && doc.KindAt(arrSlot) == 4) {
+                    int n = doc.Count(arrSlot);
+                    int c = doc.FirstChild(arrSlot);
+                    for (int i = 0; i < n && c >= 0; i = i + 1) {
+                        CollabScopeRule rule = CollabScopeRule.FromDoc(doc, c);
+                        if (rule != null) { ctx.rules.Add(rule); }
+                        c = doc.NextSibling(c);
+                    }
+                }
+                return ctx;
+            });
+        } catch (Exception) {
+            return null;
         }
-        JsonValue arr = jo.Get("rules");
-        if (arr != null && arr.IsArray() && arr.items != null) {
-            for (int i = 0; i < arr.items.Count; i = i + 1) {
-                CollabScopeRule r = CollabScopeRule.FromJsonValue(arr.items[i]);
-                if (r != null) { ctx.rules.Add(r); }
-            }
-        }
-        return ctx;
     }
 }
 

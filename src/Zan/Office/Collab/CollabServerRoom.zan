@@ -982,23 +982,41 @@ public class CollabServerRoom {
     // 按最小保留版本裁剪各客户端原始操作缓存（供房间压缩与持久化层共用，防止内存无界增长）。
     public void PruneClientRawOps(long minKeepRev) {
         if (this.clientRawOps == null || this.clientRawOps.Count == 0) { return; }
-        List<string> rawKeys = this.clientRawOps.Keys;
-        for (int ki = 0; ki < rawKeys.Count; ki = ki + 1) {
+        List<string> dropKeys = null;
+        List<string> updKeys = null;
+        List<List<CollabClientRawOp>> updVals = null;
+        foreach (string rk in this.clientRawOps) {
             List<CollabClientRawOp> rl = null;
-            if (this.clientRawOps.TryGetValue(rawKeys[ki], out rl) && rl != null) {
+            if (this.clientRawOps.TryGetValue(rk, out rl) && rl != null) {
                 int firstKeep = 0;
                 while (firstKeep < rl.Count && rl[firstKeep].serverRev < minKeepRev) {
                     firstKeep = firstKeep + 1;
                 }
                 if (firstKeep >= rl.Count) {
-                    this.clientRawOps.Remove(rawKeys[ki]);
+                    if (dropKeys == null) { dropKeys = new List<string>(); }
+                    dropKeys.Add(rk);
                 } else if (firstKeep > 0) {
-                    List<CollabClientRawOp> kept = new List<CollabClientRawOp>();
+                    List<CollabClientRawOp> kept = new List<CollabClientRawOp>(rl.Count - firstKeep);
                     for (int i = firstKeep; i < rl.Count; i = i + 1) {
                         kept.Add(rl[i]);
                     }
-                    this.clientRawOps[rawKeys[ki]] = kept;
+                    if (updKeys == null) {
+                        updKeys = new List<string>();
+                        updVals = new List<List<CollabClientRawOp>>();
+                    }
+                    updKeys.Add(rk);
+                    updVals.Add(kept);
                 }
+            }
+        }
+        if (dropKeys != null) {
+            for (int i = 0; i < dropKeys.Count; i = i + 1) {
+                this.clientRawOps.Remove(dropKeys[i]);
+            }
+        }
+        if (updKeys != null) {
+            for (int i = 0; i < updKeys.Count; i = i + 1) {
+                this.clientRawOps[updKeys[i]] = updVals[i];
             }
         }
     }
@@ -1032,12 +1050,16 @@ public class CollabServerRoom {
         // 保留 lastAckedSeq[clientId] 供该客户端断线重连后在 BuildJoinAck 中裁剪已入快照的 pending ops；
         // 仅在规模超出上限时清理离线历史水位，防止内存无限增长。
         if (this.lastAckedSeq.Count > 4096) {
-            List<string> seqKeys = this.lastAckedSeq.Keys;
-            for (int ki = 0; ki < seqKeys.Count && this.lastAckedSeq.Count > 2048; ki = ki + 1) {
-                string sk = seqKeys[ki];
+            int maxDrop = this.lastAckedSeq.Count - 2048;
+            List<string> dropSeq = new List<string>();
+            foreach (string sk in this.lastAckedSeq) {
+                if (dropSeq.Count >= maxDrop) { break; }
                 if (sk != clientId && !this.members.ContainsKey(sk)) {
-                    this.lastAckedSeq.Remove(sk);
+                    dropSeq.Add(sk);
                 }
+            }
+            for (int ki = 0; ki < dropSeq.Count; ki = ki + 1) {
+                this.lastAckedSeq.Remove(dropSeq[ki]);
             }
         }
         for (int i = this.memberOrder.Count - 1; i >= 0; i = i - 1) {

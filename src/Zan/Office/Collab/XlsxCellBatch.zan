@@ -45,20 +45,19 @@ public class XlsxCellBatch {
     }
 
     private string Encode() {
-        JsonValue cells = JsonValue.NewArray();
+        JsonWriter w = new JsonWriter();
+        w.Obj().Arr("cells");
         for (int i = 0; i < this.keys.Count; i = i + 1) {
-            JsonValue item = JsonValue.NewObject();
-            item.PutStr("cell", this.Address(i));
+            w.Obj().Set("cell", this.Address(i));
             CellValue v = this.values[i];
-            if (v.IsBlank()) { item.PutNull("value"); }
-            else if (v.kind == CellValueKind.Number) { item.PutDouble("value", v.number); }
-            else if (v.kind == CellValueKind.Bool) { item.PutBool("value", v.flag); }
-            else { item.PutStr("value", v.text); }
-            cells.Append(item);
+            if (v.IsBlank()) { w.WriteNullProperty("value"); }
+            else if (v.kind == CellValueKind.Number) { w.Set("value", v.number); }
+            else if (v.kind == CellValueKind.Bool) { w.Set("value", v.flag); }
+            else { w.Set("value", v.text); }
+            w.EndObj();
         }
-        JsonValue pl = JsonValue.NewObject();
-        pl.Put("cells", cells);
-        return pl.ToJson();
+        w.EndArr().EndObj();
+        return w.ToJson();
     }
 
     public CollabOp Build(int sheetId) {
@@ -73,32 +72,38 @@ public class XlsxCellBatch {
     }
 
     internal static XlsxCellBatch Parse(string payload) {
-        if (payload == null || payload.Length > XlsxCellBatch.MaxBytes) { return null; }
-        JsonValue root = CollabJsonUtil.SafeParse(payload);
-        if (root == null || !root.IsObject()) { return null; }
-        JsonValue cells = root.Get("cells");
-        if (cells == null || !cells.IsArray() || cells.items == null || cells.items.Count == 0
-            || cells.items.Count > XlsxCellBatch.MaxCells) { return null; }
-        XlsxCellBatch batch = new XlsxCellBatch();
-        foreach (JsonValue item in cells.items) {
-            if (item == null || !item.IsObject()) { return null; }
-            int r = 0; int c = 0;
-            string address = item.Str("cell", "");
-            if (!A1.TryParseCell(address, out r, out c) || A1.CellName(r, c) != address) { return null; }
-            JsonValue raw = item.Get("value");
-            if (raw == null) { return null; }
-            CellValue v = null;
-            if (raw.IsNull()) { v = CellValue.Blank(); }
-            else if (raw.IsBool()) { v = CellValue.Bool(item.Bool("value", false)); }
-            else if (raw.IsString()) { v = CellValue.Text(item.Str("value", "")); }
-            else if (raw.IsNumber()) {
-                double n = 0.0;
-                if (!NumText.TryParse(raw.ToJson(), out n)) { return null; }
-                v = CellValue.Number(n);
-            }
-            if (!batch.Add(r, c, v)) { return null; }
+        if (payload == null || payload.Length == 0 || payload.Length > XlsxCellBatch.MaxBytes) { return null; }
+        try {
+            return JsonDoc.ParseScoped<XlsxCellBatch>(payload, doc => {
+                if (doc == null || doc.root < 0 || doc.KindAt(doc.root) != 5) { return null; }
+                int cellsSlot = doc.Get(doc.root, "cells");
+                if (cellsSlot < 0 || doc.KindAt(cellsSlot) != 4) { return null; }
+                int count = doc.Count(cellsSlot);
+                if (count <= 0 || count > XlsxCellBatch.MaxCells) { return null; }
+                XlsxCellBatch batch = new XlsxCellBatch();
+                int item = doc.FirstChild(cellsSlot);
+                for (int i = 0; i < count && item >= 0; i = i + 1) {
+                    if (doc.KindAt(item) != 5) { return null; }
+                    int r = 0; int c = 0;
+                    string address = doc.Str(item, "cell", "");
+                    if (!A1.TryParseCell(address, out r, out c) || A1.CellName(r, c) != address) { return null; }
+                    int rawSlot = doc.Get(item, "value");
+                    if (rawSlot < 0) { return null; }
+                    int vk = doc.KindAt(rawSlot);
+                    CellValue v = null;
+                    if (vk == 0) { v = CellValue.Blank(); }
+                    else if (vk == 1) { v = CellValue.Bool(doc.BoolAt(rawSlot, false)); }
+                    else if (vk == 3) { v = CellValue.Text(doc.StrAt(rawSlot, "")); }
+                    else if (vk == 2) { v = CellValue.Number(doc.DoubleAt(rawSlot, 0.0)); }
+                    else { return null; }
+                    if (!batch.Add(r, c, v)) { return null; }
+                    item = doc.NextSibling(item);
+                }
+                return batch;
+            });
+        } catch (Exception) {
+            return null;
         }
-        return batch;
     }
 
     internal CollabPermResult Check(CollabUserCtx user, CollabOp op, CollabTargetMeta meta) {

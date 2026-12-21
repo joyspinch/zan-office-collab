@@ -1,0 +1,207 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+
+namespace Zan.Office.Collab;
+
+// 通用协议信封（直接交由外部 WS/RPC/MQ 通道序列化收发）。
+public class CollabEnvelope {
+    public CollabMsgKind kind;
+    public string roomId;
+    public string docId;
+    public string senderClientId;
+    public string senderUserId;
+    public long rev;
+    // 同步响应声明实际基线及操作数，允许服务端省略已被 OT 消解的空操作。
+    public long syncBaseRev = -1L;
+    // 入房和追平的请求编号，重试沿用原编号。旧协议或主动广播为 0。
+    public long syncId;
+    public int syncOpCount = -1;
+    public string ackOpId;
+    public string reason;
+    public string snapshotData;    // JSON 或 Base64 二进制文档快照
+    public string permJson;        // JoinAck 下发的有效用户权限策略 JSON
+    public List<CollabOp> ops;
+    public CollabPresence presence;
+    public List<CollabPresence> peers;
+    public List<CollabVersionMeta> versions;
+
+    public CollabEnvelope() {
+        this.kind = CollabMsgKind.OpSubmit;
+        this.roomId = "";
+        this.docId = "";
+        this.senderClientId = "";
+        this.senderUserId = "";
+        this.rev = 0L;
+        this.ackOpId = "";
+        this.reason = "";
+        this.snapshotData = "";
+        this.permJson = "";
+        this.ops = new List<CollabOp>();
+        this.presence = null;
+        this.peers = new List<CollabPresence>();
+        this.versions = new List<CollabVersionMeta>();
+    }
+
+    public string EncodeJson() {
+        JsonWriter w = new JsonWriter();
+        w.Obj()
+            .Set("kind", (long)((int)this.kind))
+            .Set("roomId", this.roomId == null ? "" : this.roomId)
+            .Set("docId", this.docId == null ? "" : this.docId)
+            .Set("senderClientId", this.senderClientId == null ? "" : this.senderClientId)
+            .Set("senderUserId", this.senderUserId == null ? "" : this.senderUserId)
+            .Set("rev", this.rev);
+        if (this.syncId > 0L) { w.Set("syncId", this.syncId); }
+        if (this.syncBaseRev >= 0L) {
+            w.Set("syncBaseRev", this.syncBaseRev)
+             .Set("syncOpCount", (long)this.syncOpCount);
+        }
+        w.Set("ackOpId", this.ackOpId == null ? "" : this.ackOpId)
+         .Set("reason", this.reason == null ? "" : this.reason)
+         .Set("permJson", this.permJson == null ? "" : this.permJson)
+         .Set("snapshotData", this.snapshotData == null ? "" : this.snapshotData);
+
+        w.Arr("ops");
+        if (this.ops != null) {
+            for (int i = 0; i < this.ops.Count; i = i + 1) {
+                if (this.ops[i] != null) { this.ops[i].WriteJson(w); }
+            }
+        }
+        w.EndArr();
+
+        if (this.presence != null) {
+            w.WritePropertyName("presence");
+            this.presence.WriteJson(w);
+        }
+
+        w.Arr("peers");
+        if (this.peers != null) {
+            for (int i = 0; i < this.peers.Count; i = i + 1) {
+                if (this.peers[i] != null) { this.peers[i].WriteJson(w); }
+            }
+        }
+        w.EndArr();
+
+        if (this.versions != null && this.versions.Count > 0) {
+            w.Arr("versions");
+            for (int i = 0; i < this.versions.Count; i = i + 1) {
+                if (this.versions[i] != null) { this.versions[i].WriteJson(w); }
+            }
+            w.EndArr();
+        }
+        w.EndObj();
+        return w.ToJson();
+    }
+
+    // 只在整批可按序消费时才允许写文档。旧协议没有覆盖信息，要求增量连续。
+    internal bool CoversSync(long confirmed) {
+        bool full = this.snapshotData != null && this.snapshotData != "";
+        bool declared = this.syncBaseRev >= 0L;
+        if (declared != (this.syncOpCount >= 0)) { return false; }
+        if (declared && (this.syncOpCount != this.ops.Count || this.syncBaseRev > this.rev
+            || (!full && this.syncBaseRev > confirmed))) { return false; }
+        long previous = declared ? this.syncBaseRev : (full ? this.rev - (long)this.ops.Count : confirmed);
+        if (previous < 0L) { return false; }
+        for (int i = 0; i < this.ops.Count; i = i + 1) {
+            CollabOp op = this.ops[i];
+            if (op == null || op.serverRev <= previous || op.serverRev > this.rev) { return false; }
+            if (!declared && op.serverRev != previous + 1L) { return false; }
+            previous = op.serverRev;
+        }
+        return declared || previous == this.rev;
+    }
+
+    internal bool CoversBroadcast(long confirmed) {
+        long previous = confirmed;
+        for (int i = 0; i < this.ops.Count; i = i + 1) {
+            CollabOp op = this.ops[i];
+            if (op == null || op.serverRev <= 0L || op.serverRev > this.rev) { return false; }
+            if (i > 0 && op.serverRev <= this.ops[i - 1].serverRev) { return false; }
+            if (op.serverRev <= confirmed) { continue; }
+            if (op.serverRev != previous + 1L) { return false; }
+            previous = op.serverRev;
+        }
+        return previous == this.rev;
+    }
+
+    private static CollabMsgKind MsgKindOf(int k) {
+        if (k == 1) { return CollabMsgKind.JoinReq; }
+        if (k == 2) { return CollabMsgKind.JoinAck; }
+        if (k == 4) { return CollabMsgKind.OpAck; }
+        if (k == 5) { return CollabMsgKind.OpBroadcast; }
+        if (k == 6) { return CollabMsgKind.OpReject; }
+        if (k == 7) { return CollabMsgKind.Presence; }
+        if (k == 8) { return CollabMsgKind.SnapshotSync; }
+        if (k == 9) { return CollabMsgKind.Leave; }
+        if (k == 10) { return CollabMsgKind.Ping; }
+        if (k == 11) { return CollabMsgKind.Pong; }
+        if (k == 12) { return CollabMsgKind.VersionCreateReq; }
+        if (k == 13) { return CollabMsgKind.VersionListReq; }
+        if (k == 14) { return CollabMsgKind.VersionListAck; }
+        if (k == 15) { return CollabMsgKind.VersionRestoreReq; }
+        return CollabMsgKind.OpSubmit;
+    }
+
+    public static CollabEnvelope DecodeJson(string jsonText) {
+        if (jsonText == null || jsonText.Length == 0) { return null; }
+        try {
+            return JsonDoc.ParseScoped<CollabEnvelope>(jsonText, doc => {
+                if (doc == null || doc.root < 0 || doc.KindAt(doc.root) != 5) { return null; }
+                int r = doc.root;
+                CollabEnvelope env = new CollabEnvelope();
+                env.kind = CollabEnvelope.MsgKindOf(doc.Int(r, "kind", 3));
+                env.roomId = doc.Str(r, "roomId", "");
+                env.docId = doc.Str(r, "docId", "");
+                env.senderClientId = doc.Str(r, "senderClientId", "");
+                env.senderUserId = doc.Str(r, "senderUserId", "");
+                env.rev = doc.Long(r, "rev", 0L);
+                env.syncId = doc.Long(r, "syncId", 0L);
+                env.syncBaseRev = doc.Long(r, "syncBaseRev", -1L);
+                env.syncOpCount = doc.Int(r, "syncOpCount", -1);
+                env.ackOpId = doc.Str(r, "ackOpId", "");
+                env.reason = doc.Str(r, "reason", "");
+                env.snapshotData = doc.Str(r, "snapshotData", "");
+                env.permJson = doc.Str(r, "permJson", "");
+
+                int opsSlot = doc.Get(r, "ops");
+                if (opsSlot >= 0 && doc.KindAt(opsSlot) == 4) {
+                    int n = doc.Count(opsSlot);
+                    int c = doc.FirstChild(opsSlot);
+                    for (int i = 0; i < n && c >= 0; i = i + 1) {
+                        CollabOp op = CollabOp.FromDoc(doc, c);
+                        if (op != null) { env.ops.Add(op); }
+                        c = doc.NextSibling(c);
+                    }
+                }
+                int presSlot = doc.Get(r, "presence");
+                if (presSlot >= 0 && doc.KindAt(presSlot) == 5) {
+                    env.presence = CollabPresence.FromDoc(doc, presSlot);
+                }
+                int peersSlot = doc.Get(r, "peers");
+                if (peersSlot >= 0 && doc.KindAt(peersSlot) == 4) {
+                    int n = doc.Count(peersSlot);
+                    int c = doc.FirstChild(peersSlot);
+                    for (int i = 0; i < n && c >= 0; i = i + 1) {
+                        CollabPresence p = CollabPresence.FromDoc(doc, c);
+                        if (p != null) { env.peers.Add(p); }
+                        c = doc.NextSibling(c);
+                    }
+                }
+                int versSlot = doc.Get(r, "versions");
+                if (versSlot >= 0 && doc.KindAt(versSlot) == 4) {
+                    int n = doc.Count(versSlot);
+                    int c = doc.FirstChild(versSlot);
+                    for (int i = 0; i < n && c >= 0; i = i + 1) {
+                        CollabVersionMeta vm = CollabVersionMeta.FromDoc(doc, c);
+                        if (vm != null) { env.versions.Add(vm); }
+                        c = doc.NextSibling(c);
+                    }
+                }
+                return env;
+            });
+        } catch (Exception) {
+            return null;
+        }
+    }
+}
