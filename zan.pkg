@@ -3,7 +3,7 @@ namespace_root = "Zan.Office.Collab"
 version = "1.0.0"
 description = "Headless multi-user real-time collaboration engine for Zan (Xlsx/Bitable/Docx/Pptx): transport-agnostic envelopes, optimistic client sync, authoritative OT/LWW rooms, and 4-tier RBAC/ABAC redaction — zero GUI dependencies"
 author = "Zan Team"
-license = "MIT"
+license = "LicenseRef-Zan-MIT-Custom"
 catalog = "Zan.Office.Collab"
 capabilities = ["File"]
 
