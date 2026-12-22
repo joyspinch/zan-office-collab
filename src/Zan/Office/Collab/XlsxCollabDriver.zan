@@ -187,21 +187,21 @@ public class XlsxCollabDriver : ICollabDocDriver {
 
             CellStyle baseSt = this.wb.styles.Get(oldSid);
             CellStyle st = baseSt != null ? baseSt.Clone() : new CellStyle();
-            if (pl.Get("bold") != null) { st.bold = pl.Bool("bold", st.bold); }
-            if (pl.Get("italic") != null) { st.italic = pl.Bool("italic", st.italic); }
-            if (pl.Get("strikeout") != null) { st.strikeout = pl.Bool("strikeout", st.strikeout); }
-            if (pl.Get("underline") != null) { st.underline = (UnderlineStyle)pl.Int("underline", (int)st.underline); }
-            if (pl.Get("wrapText") != null) { st.wrapText = pl.Bool("wrapText", st.wrapText); }
-            if (pl.Get("fillColor") != null) { st.fillColor = new Argb(pl.Int("fillColor", st.fillColor.value)); }
-            if (pl.Get("fontColor") != null) { st.fontColor = new Argb(pl.Int("fontColor", st.fontColor.value)); }
-            if (pl.Get("fontSize") != null) { st.fontSize = pl.Double("fontSize", st.fontSize); }
-            if (pl.Get("fontName") != null) {
+            if (pl.Has("bold")) { st.bold = pl.Bool("bold", st.bold); }
+            if (pl.Has("italic")) { st.italic = pl.Bool("italic", st.italic); }
+            if (pl.Has("strikeout")) { st.strikeout = pl.Bool("strikeout", st.strikeout); }
+            if (pl.Has("underline")) { st.underline = (UnderlineStyle)pl.Int("underline", (int)st.underline); }
+            if (pl.Has("wrapText")) { st.wrapText = pl.Bool("wrapText", st.wrapText); }
+            if (pl.Has("fillColor")) { st.fillColor = new Argb(pl.Int("fillColor", st.fillColor.value)); }
+            if (pl.Has("fontColor")) { st.fontColor = new Argb(pl.Int("fontColor", st.fontColor.value)); }
+            if (pl.Has("fontSize")) { st.fontSize = pl.Double("fontSize", st.fontSize); }
+            if (pl.Has("fontName")) {
                 string fn = pl.Str("fontName", "");
                 st.fontName = fn == "" ? null : fn;
             }
-            if (pl.Get("horizontal") != null) { st.horizontal = (HAlign)pl.Int("horizontal", (int)st.horizontal); }
-            if (pl.Get("vertical") != null) { st.vertical = (VAlign)pl.Int("vertical", (int)st.vertical); }
-            if (pl.Get("numberFormat") != null) {
+            if (pl.Has("horizontal")) { st.horizontal = (HAlign)pl.Int("horizontal", (int)st.horizontal); }
+            if (pl.Has("vertical")) { st.vertical = (VAlign)pl.Int("vertical", (int)st.vertical); }
+            if (pl.Has("numberFormat")) {
                 string nf = pl.Str("numberFormat", "");
                 st.numberFormat = nf == "" ? null : nf;
             }

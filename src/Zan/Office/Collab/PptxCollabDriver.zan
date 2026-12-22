@@ -197,7 +197,7 @@ public class PptxCollabDriver : ICollabDocDriver {
         if (op.opType == "pptx.set_fill") {
             string oldExtra = shape.spPrExtra == null ? "" : shape.spPrExtra;
             string safeExtra = "";
-            if (pl.Get("fillHex") != null) {
+            if (pl.Has("fillHex")) {
                 string hex = pl.Str("fillHex", "").Trim();
                 if (hex.StartsWith("#")) { hex = hex.Substring(1); }
                 if (hex == "") {

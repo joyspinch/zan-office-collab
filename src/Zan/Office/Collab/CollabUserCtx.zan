@@ -526,11 +526,11 @@ public static class CollabPermissionEngine {
         }
         string directFid = jo.Str("fieldId", "");
         if (directFid != "" && CollabPermissionEngine.IsBitableFieldHidden(ctx, tableId, directFid)) {
-            if (jo.Get("value") != null) {
+            if (jo.Has("value")) {
                 jo.Set("value", JsonValue.NewStr("***"));
                 changed = true;
             }
-            if (jo.Get("text") != null) {
+            if (jo.Has("text")) {
                 jo.Set("text", JsonValue.NewStr("***"));
                 changed = true;
             }
