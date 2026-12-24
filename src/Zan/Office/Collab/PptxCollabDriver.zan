@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using Zan.Json;
 using Zan.Office.Core;
 using Zan.Office.Core.Commands;
@@ -181,10 +182,16 @@ public class PptxCollabDriver : ICollabDocDriver {
         }
         if (op.opType == "pptx.set_text") {
             string oldText = "";
-            if (shape.txBody != null) {
-                for (int pi = 0; pi < shape.txBody.paras.Count; pi = pi + 1) {
-                    if (pi > 0) { oldText = oldText + "\n"; }
-                    oldText = oldText + shape.txBody.paras[pi].PlainText();
+            if (shape.txBody != null && shape.txBody.paras.Count > 0) {
+                if (shape.txBody.paras.Count == 1) {
+                    oldText = shape.txBody.paras[0].PlainText();
+                } else {
+                    StringBuilder sb = new StringBuilder(64);
+                    for (int pi = 0; pi < shape.txBody.paras.Count; pi = pi + 1) {
+                        if (pi > 0) { sb.Append('\n'); }
+                        sb.Append(shape.txBody.paras[pi].PlainText());
+                    }
+                    oldText = sb.ToString();
                 }
             }
             JsonValue inv = JsonValue.NewObject();
