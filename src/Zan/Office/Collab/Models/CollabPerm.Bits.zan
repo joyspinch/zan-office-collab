@@ -1,0 +1,21 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+using Zan.Office.Core;
+namespace Zan.Office.Collab;
+
+// 文档级权限位掩码（企业内网 RBAC 基础能力位）。
+public static class CollabPermBits {
+    public const int None = 0;
+    public const int View = 1;
+    public const int Comment = 2;
+    public const int Edit = 4;
+    public const int Export = 8;
+    public const int Manage = 16;   // 改权限 / 改字段结构 / 加删工作表与幻灯片
+    public const int Admin = 31;
+
+    public const int RoleViewer = 1;
+    public const int RoleCommenter = 3;
+    public const int RoleEditor = 15;       // View + Comment + Edit + Export
+    public const int RoleManager = 31;      // Full
+}

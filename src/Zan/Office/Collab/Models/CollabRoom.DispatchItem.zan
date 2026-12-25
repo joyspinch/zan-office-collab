@@ -1,0 +1,13 @@
+using System;
+using System.Collections.Generic;
+namespace Zan.Office.Collab;
+
+public class CollabDispatchItem {
+    public string targetClientId;
+    public CollabEnvelope envelope;
+
+    public CollabDispatchItem(string targetClientId, CollabEnvelope envelope) {
+        this.targetClientId = targetClientId == null ? "" : targetClientId;
+        this.envelope = envelope;
+    }
+}

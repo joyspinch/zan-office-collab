@@ -3,37 +3,6 @@ using System.Collections.Generic;
 
 namespace Zan.Office.Collab;
 
-// 服务端房间内的已连接成员条目。
-public class CollabRoomMember {
-    public string clientId;
-    public CollabUserCtx userCtx;
-    public CollabPresence presence;
-    public int colorIdx;
-
-    public CollabRoomMember(string clientId, CollabUserCtx ctx, int colorIdx) {
-        this.clientId = clientId == null ? "" : clientId;
-        this.userCtx = ctx;
-        this.colorIdx = colorIdx;
-        this.presence = new CollabPresence();
-        this.presence.clientId = this.clientId;
-        if (ctx != null) {
-            this.presence.userId = ctx.userId;
-            this.presence.userName = ctx.userName;
-        }
-        this.presence.colorArgb = CollabPresence.PaletteColor(colorIdx);
-    }
-}
-
-// 服务端持久化的历史版本快照条目。
-public class CollabVersionSnapshot {
-    public CollabVersionMeta meta;
-    public string snapshotData;
-
-    public CollabVersionSnapshot(CollabVersionMeta meta, string snapshotData) {
-        this.meta = meta;
-        this.snapshotData = snapshotData == null ? "" : snapshotData;
-    }
-}
 
 // 通用服务端权威协同房间（无头）：
 //   - 权威身份目录与权限校验（authTokenDirectory + CanApplyOp，拒收伪造提权与越权 Op）
@@ -1079,65 +1048,5 @@ public class CollabServerRoom {
             outList.Add(new CollabDispatchItem(cid, lv));
         }
         return outList;
-    }
-}
-
-public class CollabClientRawOp {
-    public long serverRev;
-    public long seq;
-    public CollabOp rawOp;
-
-    public CollabClientRawOp(long serverRev, long seq, CollabOp rawOp) {
-        this.serverRev = serverRev;
-        this.seq = seq;
-        this.rawOp = rawOp;
-    }
-}
-
-public class CollabDispatchItem {
-    public string targetClientId;
-    public CollabEnvelope envelope;
-
-    public CollabDispatchItem(string targetClientId, CollabEnvelope envelope) {
-        this.targetClientId = targetClientId == null ? "" : targetClientId;
-        this.envelope = envelope;
-    }
-}
-
-// 进程内协同总线（将多端 InMemoryBusTransport 直接连到 CollabServerRoom）。
-public class InMemoryCollabBus {
-    public CollabServerRoom room;
-    public Dictionary<string, InMemoryBusTransport> endpoints;
-    public Dictionary<string, CollabUserCtx> authUsers;
-
-    public InMemoryCollabBus(CollabServerRoom room) {
-        this.room = room;
-        this.endpoints = new Dictionary<string, InMemoryBusTransport>();
-        this.authUsers = new Dictionary<string, CollabUserCtx>();
-    }
-
-    public InMemoryBusTransport ConnectClient(string clientId, CollabUserCtx authoritativeCtx) {
-        InMemoryBusTransport t = new InMemoryBusTransport(clientId, this);
-        this.endpoints[clientId] = t;
-        if (authoritativeCtx != null) {
-            this.authUsers[clientId] = authoritativeCtx;
-        }
-        return t;
-    }
-
-    public void SendFromClient(string senderClientId, string rawJson) {
-        if (this.room == null) { return; }
-        CollabEnvelope env = CollabEnvelope.DecodeJson(rawJson);
-        if (env == null) { return; }
-        CollabUserCtx authCtx = null;
-        this.authUsers.TryGetValue(senderClientId, out authCtx);
-        List<CollabDispatchItem> outs = this.room.ProcessEnvelope(senderClientId, authCtx, env);
-        for (int i = 0; i < outs.Count; i = i + 1) {
-            CollabDispatchItem item = outs[i];
-            InMemoryBusTransport ep = null;
-            if (this.endpoints.TryGetValue(item.targetClientId, out ep) && ep != null) {
-                ep.DeliverRaw(item.envelope.EncodeJson());
-            }
-        }
     }
 }

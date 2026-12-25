@@ -4,31 +4,6 @@ using Zan.Json;
 
 namespace Zan.Office.Collab;
 
-// 客户端内部收件桥（避免 lambda 捕获 this 造成 ARC 环）。
-public class CollabClientSink : CollabSink {
-    weak CollabClientSession owner;
-
-    public CollabClientSink(CollabClientSession owner) {
-        this.owner = owner;
-    }
-
-    public override void OnEnvelope(CollabEnvelope env) {
-        CollabClientSession s = this.owner;
-        if (s != null) { s.OnEnvelopeReceived(env); }
-    }
-
-    public override long PollSync(long nowMs) {
-        CollabClientSession s = this.owner;
-        return s != null ? s.PollSync(nowMs) : 0L;
-    }
-
-    public override void OnConnectionChanged(bool connected) {
-        CollabClientSession s = this.owner;
-        if (s == null) { return; }
-        if (connected) { s.OnTransportReconnected(); }
-        else { s.OnTransportDisconnected(); }
-    }
-}
 
 // 通用客户端协同同步会话：
 //   - 本地乐观执行（带本地权限预检）

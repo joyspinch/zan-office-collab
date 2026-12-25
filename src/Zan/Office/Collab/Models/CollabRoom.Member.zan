@@ -1,0 +1,24 @@
+using System;
+using System.Collections.Generic;
+namespace Zan.Office.Collab;
+
+// 服务端房间内的已连接成员条目。
+public class CollabRoomMember {
+    public string clientId;
+    public CollabUserCtx userCtx;
+    public CollabPresence presence;
+    public int colorIdx;
+
+    public CollabRoomMember(string clientId, CollabUserCtx ctx, int colorIdx) {
+        this.clientId = clientId == null ? "" : clientId;
+        this.userCtx = ctx;
+        this.colorIdx = colorIdx;
+        this.presence = new CollabPresence();
+        this.presence.clientId = this.clientId;
+        if (ctx != null) {
+            this.presence.userId = ctx.userId;
+            this.presence.userName = ctx.userName;
+        }
+        this.presence.colorArgb = CollabPresence.PaletteColor(colorIdx);
+    }
+}

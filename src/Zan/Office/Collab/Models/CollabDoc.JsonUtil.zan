@@ -1,0 +1,47 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+namespace Zan.Office.Collab;
+
+// 异常安全的 JSON 解析辅助：协议/落盘/OT 边界统一经此入口解析，避免畸形输入抛穿调用栈。
+public static class CollabJsonUtil {
+    public static JsonValue SafeParse(string jsonText) {
+        if (jsonText == null || jsonText.Trim() == "") { return null; }
+        try {
+            return JsonValue.Parse(jsonText);
+        } catch (Exception) {
+            return null;
+        }
+    }
+
+    public static JsonValue SafeParseObjectOrEmpty(string jsonText, out bool ok) {
+        if (jsonText == null || jsonText.Trim() == "") {
+            ok = true;
+            return JsonValue.NewObject();
+        }
+        JsonValue jo = CollabJsonUtil.SafeParse(jsonText);
+        if (jo != null && jo.IsObject()) {
+            ok = true;
+            return jo;
+        }
+        ok = false;
+        return null;
+    }
+
+    // 零 DOM 快速校验 JSON 文本是否为合法顶层对象。
+    public static bool IsJsonObject(string jsonText) {
+        if (jsonText == null || jsonText.Length == 0) { return false; }
+        try {
+            return JsonDoc.ParseScoped<bool>(jsonText, doc => doc != null && doc.root >= 0 && doc.KindAt(doc.root) == 5);
+        } catch (Exception) {
+            return false;
+        }
+    }
+
+    public static CollabDocKind DocKindOf(int v) {
+        if (v == 1) { return CollabDocKind.Xlsx; }
+        if (v == 3) { return CollabDocKind.Docx; }
+        if (v == 4) { return CollabDocKind.Pptx; }
+        return CollabDocKind.Bitable;
+    }
+}

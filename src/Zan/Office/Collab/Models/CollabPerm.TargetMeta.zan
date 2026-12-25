@@ -1,0 +1,27 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+using Zan.Office.Core;
+namespace Zan.Office.Collab;
+
+// 目标元数据（由引擎驱动从文档中提取，供权限引擎判断行归属等动态规则）。
+public class CollabTargetMeta {
+    public Dictionary<string, string> fieldValues; // Bitable 行内字段值快照（用于 ABAC 行归属匹配）
+    public bool isStructuralOp;
+    public string resolvedScope;
+    public bool isDefaultScope;
+
+    public CollabTargetMeta() {
+        this.fieldValues = new Dictionary<string, string>();
+        this.isStructuralOp = false;
+        this.resolvedScope = "";
+        this.isDefaultScope = false;
+    }
+
+    public string GetFieldVal(string fieldId) {
+        if (fieldId == null || fieldId == "") { return ""; }
+        string v = "";
+        if (this.fieldValues.TryGetValue(fieldId, out v)) { return v == null ? "" : v; }
+        return "";
+    }
+}

@@ -1,0 +1,14 @@
+using System;
+using System.Collections.Generic;
+namespace Zan.Office.Collab;
+
+// 服务端持久化的历史版本快照条目。
+public class CollabVersionSnapshot {
+    public CollabVersionMeta meta;
+    public string snapshotData;
+
+    public CollabVersionSnapshot(CollabVersionMeta meta, string snapshotData) {
+        this.meta = meta;
+        this.snapshotData = snapshotData == null ? "" : snapshotData;
+    }
+}

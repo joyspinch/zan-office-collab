@@ -1,0 +1,15 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+using Zan.Office.Core;
+namespace Zan.Office.Collab;
+
+// 细粒度作用域规则类型（RBAC + ABAC）。
+public enum CollabScopeKind {
+    Doc = 0,
+    SheetRange = 1,       // Excel 工作表/A1区域锁
+    BitableField = 2,     // 多维表列级可见/只读
+    BitableRowOwner = 3,  // 多维表行级归属（如仅负责人本人可改）
+    DocSection = 4,       // Word 段落/节只读保护
+    SlideObject = 5       // PPT 幻灯片/形状锁定
+}

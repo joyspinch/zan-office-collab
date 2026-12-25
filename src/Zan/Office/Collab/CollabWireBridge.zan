@@ -1,0 +1,57 @@
+using System;
+using System.Collections.Generic;
+namespace Zan.Office.Collab;
+
+// 原生通讯协议线缆桥接器：
+// 公司外部网络层只需把收到的数据串喂给 FeedIncomingRaw(json)，
+// 并把 OutboundHook / PollOutbound() 接到现有 WS/TCP 发送通道即可。
+public class CollabWireBridge : ICollabTransport {
+    public bool connected;
+    public List<string> outboundWireQueue;
+    weak CollabSink sink;
+
+    public CollabWireBridge() {
+        this.connected = true;
+        this.outboundWireQueue = new List<string>();
+        this.sink = null;
+    }
+
+    public override bool IsConnected() {
+        return this.connected;
+    }
+
+    public override void SetSink(CollabSink sink) {
+        this.sink = sink;
+    }
+
+    public override bool SendEnvelope(CollabEnvelope env) {
+        if (!this.connected || env == null) { return false; }
+        this.outboundWireQueue.Add(env.EncodeJson());
+        return true;
+    }
+
+    // 外部通讯层调用：取出并清空待发送的 JSON 协议包。
+    public List<string> DrainOutboundRaw() {
+        List<string> batch = new List<string>();
+        for (int i = 0; i < this.outboundWireQueue.Count; i = i + 1) {
+            batch.Add(this.outboundWireQueue[i]);
+        }
+        this.outboundWireQueue.Clear();
+        return batch;
+    }
+
+    // 外部通讯层收到对端包后喂入本框架。
+    public bool FeedIncomingRaw(string jsonText) {
+        CollabEnvelope env = CollabEnvelope.DecodeJson(jsonText);
+        if (env == null) { return false; }
+        CollabSink s = this.sink;
+        if (s != null) { s.OnEnvelope(env); }
+        return true;
+    }
+
+    public void SetConnected(bool ok) {
+        this.connected = ok;
+        CollabSink s = this.sink;
+        if (s != null) { s.OnConnectionChanged(ok); }
+    }
+}

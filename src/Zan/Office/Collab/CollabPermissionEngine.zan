@@ -1,0 +1,369 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+using Zan.Office.Core;
+namespace Zan.Office.Collab;
+
+// 通用四级权限裁决器与脱敏器（客户端预检 + 服务端权威裁决共用）。
+public static class CollabPermissionEngine {
+    public static bool HasBit(int bits, int needBit) {
+        return (bits & needBit) == needBit;
+    }
+
+    public static bool CanView(CollabUserCtx ctx) {
+        return ctx != null && CollabPermissionEngine.HasBit(ctx.baseBits, CollabPermBits.View);
+    }
+
+    public static bool CanExport(CollabUserCtx ctx) {
+        return ctx != null && CollabPermissionEngine.HasBit(ctx.baseBits, CollabPermBits.Export);
+    }
+
+    public static bool IsStructuralOpType(string opType) {
+        if (opType == null) { return false; }
+        return opType == "bitable.add_field" || opType == "bitable.rename_field"
+            || opType == "bitable.delete_field" || opType == "bitable.set_formula"
+            || opType == "xlsx.insert_rows" || opType == "xlsx.delete_rows"
+            || opType == "xlsx.insert_cols" || opType == "xlsx.delete_cols"
+            || opType == "docx.insert_para" || opType == "docx.delete_para"
+            || opType == "pptx.add_slide" || opType == "pptx.delete_slide"
+            || opType == "pptx.reorder_slide";
+    }
+
+    public static bool IsCommentOpType(string opType) {
+        if (opType == null || opType == "") { return false; }
+        return opType.StartsWith("comment.") || opType.EndsWith("_comment")
+            || opType == "docx.comment" || opType == "xlsx.comment"
+            || opType == "pptx.comment" || opType == "bitable.comment";
+    }
+
+    // 解析 "A1:C10" 或 "B3" 为 RangeRef；无效返回 false。
+    public static bool TryParseA1Range(string text, out RangeRef outRange) {
+        outRange = new RangeRef(0, 0, 0 - 1, 0 - 1);
+        if (text == null || text.Trim() == "") { return false; }
+        string clean = text.Trim();
+        int colon = clean.IndexOf(":");
+        if (colon < 0) {
+            int r = 0; int c = 0;
+            if (!A1.TryParseCell(clean, out r, out c)) { return false; }
+            outRange = RangeRef.Cell(r, c);
+            return true;
+        }
+        string left = clean.Substring(0, colon).Trim();
+        string right = clean.Substring(colon + 1).Trim();
+        int r0 = 0; int c0 = 0;
+        int r1 = 0; int c1 = 0;
+        if (!A1.TryParseCell(left, out r0, out c0)) { return false; }
+        if (!A1.TryParseCell(right, out r1, out c1)) { return false; }
+        outRange = RangeRef.Rect(r0, c0, r1, c1);
+        return true;
+    }
+
+    // 核心权限裁决入口：服务端与客户端共用同一套规则。
+    public static CollabPermResult CanApplyOp(CollabUserCtx ctx, CollabOp op, CollabTargetMeta meta) {
+        if (ctx == null || op == null) {
+            return CollabPermResult.Deny("缺少用户上下文或操作描述");
+        }
+        if (op.opType == "xlsx.set_cells") {
+            XlsxCellBatch batch = XlsxCellBatch.Parse(op.payloadJson);
+            if (batch == null || op.docKind != CollabDocKind.Xlsx) { return CollabPermResult.Deny("单元格批次无效"); }
+            return batch.Check(ctx, op, meta);
+        }
+        bool isComment = CollabPermissionEngine.IsCommentOpType(op.opType);
+        bool isStruct = !isComment && ((meta != null && meta.isStructuralOp) || CollabPermissionEngine.IsStructuralOpType(op.opType));
+        int needBit = isComment ? CollabPermBits.Comment : CollabPermBits.Edit;
+
+        // 管理员跳过细粒度业务锁限制（仍需具备对应操作基础位，Admin=31 全具备）
+        if (CollabPermissionEngine.HasBit(ctx.baseBits, CollabPermBits.Manage)
+            && CollabPermissionEngine.HasBit(ctx.baseBits, needBit)) {
+            return CollabPermResult.Allow();
+        }
+
+        int grantedBits = ctx.baseBits;
+        string effScope = (meta != null && meta.resolvedScope != null && meta.resolvedScope != "")
+            ? meta.resolvedScope
+            : (op.targetScope == null ? "" : op.targetScope);
+        for (int i = 0; i < ctx.rules.Count; i = i + 1) {
+            CollabScopeRule rule = ctx.rules[i];
+            if (rule == null) { continue; }
+            int safeAllow = rule.allowBits & (~CollabPermBits.Manage);
+            if (rule.targetScope != "") {
+                bool scopeMatch = (op.targetScope != "" && rule.targetScope == op.targetScope)
+                    || (effScope != "" && rule.targetScope == effScope)
+                    || (meta != null && meta.isDefaultScope && rule.targetScope == "0");
+                if (!scopeMatch) {
+                    continue;
+                }
+            }
+            if (rule.scopeKind == CollabScopeKind.Doc) {
+                if (CollabPermissionEngine.HasBit(rule.denyBits, needBit)
+                    || (isStruct && CollabPermissionEngine.HasBit(rule.denyBits, CollabPermBits.Manage))) {
+                    return CollabPermResult.Deny("当前文档作用域权限受限，禁止操作");
+                }
+                grantedBits = grantedBits | safeAllow;
+            } else if (op.docKind == CollabDocKind.Xlsx && rule.scopeKind == CollabScopeKind.SheetRange) {
+                RangeRef lockRng = new RangeRef(0, 0, 0 - 1, 0 - 1);
+                RangeRef opRng = new RangeRef(0, 0, 0 - 1, 0 - 1);
+                if (CollabPermissionEngine.TryParseA1Range(rule.rangeA1, out lockRng)
+                    && CollabPermissionEngine.TryParseA1Range(op.targetId, out opRng)) {
+                    if (lockRng.Intersects(opRng)) {
+                        if (CollabPermissionEngine.HasBit(rule.denyBits, needBit)
+                            || (isStruct && CollabPermissionEngine.HasBit(rule.denyBits, CollabPermBits.Manage))) {
+                            return CollabPermResult.Deny("目标区域 " + rule.rangeA1 + " 已被管理员锁定");
+                        }
+                        grantedBits = grantedBits | safeAllow;
+                    }
+                }
+            } else if (op.docKind == CollabDocKind.Bitable && rule.scopeKind == CollabScopeKind.BitableField) {
+                if (op.opType == "bitable.add_record") {
+                    bool plOk = false;
+                    JsonValue pl = CollabJsonUtil.SafeParseObjectOrEmpty(op.payloadJson, out plOk);
+                    if (!plOk) {
+                        if (rule.hidden || CollabPermissionEngine.HasBit(rule.denyBits, needBit)) {
+                            return CollabPermResult.Deny("新增记录载荷 JSON 无效");
+                        }
+                    }
+                    JsonValue cells = (pl != null && pl.IsObject()) ? pl.Get("cells") : null;
+                    if (cells != null && cells.IsObject() && cells.keys != null) {
+                        for (int ci = 0; ci < cells.keys.Count; ci = ci + 1) {
+                            string cellFid = cells.keys[ci];
+                            if (rule.targetId == "" || rule.targetId == cellFid) {
+                                if (rule.hidden || CollabPermissionEngine.HasBit(rule.denyBits, needBit)) {
+                                    return CollabPermResult.Deny("字段「" + cellFid + "」受保护或已隐藏，禁止修改");
+                                }
+                                grantedBits = grantedBits | safeAllow;
+                            }
+                        }
+                    }
+                } else {
+                    string fid = (op.opType == "bitable.set_cell")
+                        ? op.fieldOrProp
+                        : (op.fieldOrProp != "" ? op.fieldOrProp : op.targetId);
+                    if (rule.targetId == "" || rule.targetId == fid) {
+                        if (rule.hidden || CollabPermissionEngine.HasBit(rule.denyBits, needBit)) {
+                            return CollabPermResult.Deny("字段「" + fid + "」受保护或已隐藏，禁止修改");
+                        }
+                        grantedBits = grantedBits | safeAllow;
+                    }
+                }
+            } else if (op.docKind == CollabDocKind.Bitable && rule.scopeKind == CollabScopeKind.BitableRowOwner) {
+                if (op.opType == "bitable.set_cell" || op.opType == "bitable.delete_record") {
+                    if (meta == null) {
+                        if (CollabPermissionEngine.HasBit(rule.denyBits, needBit)) {
+                            return CollabPermResult.Deny("行级权限校验缺少记录归属信息");
+                        }
+                        continue;
+                    }
+                    string ownerVal = meta.GetFieldVal(rule.ownerFieldId);
+                    bool matches = false;
+                    if (rule.matchValue != null && rule.matchValue != "") {
+                        matches = ownerVal == rule.matchValue;
+                    } else {
+                        matches = (ownerVal == ctx.userId && ctx.userId != "")
+                            || (ownerVal == ctx.userName && ctx.userName != "");
+                    }
+                    if (matches) {
+                        grantedBits = grantedBits | safeAllow;
+                    } else if (CollabPermissionEngine.HasBit(rule.denyBits, needBit)) {
+                        return CollabPermResult.Deny("仅记录负责人（" + (ownerVal == "" ? "未指派" : ownerVal) + "）可编辑此行");
+                    }
+                }
+            } else if (op.docKind == CollabDocKind.Pptx && rule.scopeKind == CollabScopeKind.SlideObject) {
+                if (rule.targetId == "" || rule.targetId == op.targetId) {
+                    if (CollabPermissionEngine.HasBit(rule.denyBits, needBit)) {
+                        return CollabPermResult.Deny("该幻灯片对象已被锁定，禁止修改");
+                    }
+                    grantedBits = grantedBits | safeAllow;
+                }
+            } else if (op.docKind == CollabDocKind.Docx && rule.scopeKind == CollabScopeKind.DocSection) {
+                string effDocScope = (meta != null && meta.resolvedScope != "") ? meta.resolvedScope : op.targetScope;
+                if (rule.targetId == "" || rule.targetId == effDocScope) {
+                    if (CollabPermissionEngine.HasBit(rule.denyBits, needBit)) {
+                        return CollabPermResult.Deny("该文档段落受保护，禁止修改");
+                    }
+                    grantedBits = grantedBits | safeAllow;
+                }
+            }
+        }
+
+        if (isComment) {
+            if (!CollabPermissionEngine.HasBit(grantedBits, CollabPermBits.Comment)) {
+                return CollabPermResult.Deny("当前用户无批注权限，禁止添加或修改批注");
+            }
+            return CollabPermResult.Allow();
+        }
+        if (!CollabPermissionEngine.HasBit(grantedBits, CollabPermBits.Edit)) {
+            return CollabPermResult.Deny("当前用户仅具备只读权限，禁止编辑");
+        }
+        if (isStruct && !CollabPermissionEngine.HasBit(grantedBits, CollabPermBits.Manage)) {
+            return CollabPermResult.Deny("结构变更（字段/增删行/增删页）需要管理权限");
+        }
+        return CollabPermResult.Allow();
+    }
+
+    // 检查某字段对用户是否隐藏（服务端广播/快照脱敏用；tableId 为空时按 fail-closed 命中任意隐藏规则）。
+    public static bool IsBitableFieldHidden(CollabUserCtx ctx, string tableId, string fieldId) {
+        if (ctx == null || CollabPermissionEngine.HasBit(ctx.baseBits, CollabPermBits.Manage)) {
+            return false;
+        }
+        string tid = tableId == null ? "" : tableId;
+        for (int i = 0; i < ctx.rules.Count; i = i + 1) {
+            CollabScopeRule r = ctx.rules[i];
+            if (r.scopeKind == CollabScopeKind.BitableField && r.hidden) {
+                if ((r.targetScope == "" || tid == "" || r.targetScope == tid)
+                    && (r.targetId == "" || r.targetId == fieldId)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static bool HasAnyHiddenBitableFieldForTable(CollabUserCtx ctx, string tableId) {
+        if (ctx == null || CollabPermissionEngine.HasBit(ctx.baseBits, CollabPermBits.Manage)) {
+            return false;
+        }
+        for (int i = 0; i < ctx.rules.Count; i = i + 1) {
+            CollabScopeRule r = ctx.rules[i];
+            if (r.scopeKind == CollabScopeKind.BitableField && r.hidden) {
+                if (r.targetScope == "" || tableId == "" || r.targetScope == tableId) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static string RedactCellsObjectJson(CollabUserCtx ctx, string tableId, string jsonText, out bool changed) {
+        changed = false;
+        if (jsonText == null || jsonText == "" || jsonText == "{}") { return jsonText; }
+        JsonValue jo = CollabJsonUtil.SafeParse(jsonText);
+        if (jo == null || !jo.IsObject()) { return jsonText; }
+        JsonValue cells = jo.Get("cells");
+        if (cells != null && cells.IsObject() && cells.keys != null) {
+            for (int ci = cells.keys.Count - 1; ci >= 0; ci = ci - 1) {
+                if (CollabPermissionEngine.IsBitableFieldHidden(ctx, tableId, cells.keys[ci])) {
+                    cells.keys.RemoveAt(ci);
+                    cells.vals.RemoveAt(ci);
+                    changed = true;
+                }
+            }
+        }
+        string directFid = jo.Str("fieldId", "");
+        if (directFid != "" && CollabPermissionEngine.IsBitableFieldHidden(ctx, tableId, directFid)) {
+            if (jo.Has("value")) {
+                jo.Set("value", JsonValue.NewStr("***"));
+                changed = true;
+            }
+            if (jo.Has("text")) {
+                jo.Set("text", JsonValue.NewStr("***"));
+                changed = true;
+            }
+        }
+        return changed ? jo.ToJson() : jsonText;
+    }
+
+    // 服务端广播前按用户权限裁剪敏感 Op（例如隐藏字段的值不发往无权终端）。
+    public static CollabOp FilterOpForUser(CollabUserCtx ctx, CollabOp op) {
+        if (op == null) { return null; }
+        if (op.docKind == CollabDocKind.Bitable) {
+            if (op.opType == "bitable.set_cell") {
+                if (CollabPermissionEngine.IsBitableFieldHidden(ctx, op.targetScope, op.fieldOrProp)) {
+                    CollabOp masked = op.Clone();
+                    masked.payloadJson = "{\"redacted\":true,\"text\":\"***\"}";
+                    masked.invertJson = "{}";
+                    return masked;
+                }
+            } else if (op.opType == "bitable.add_record" || op.opType == "bitable.delete_record") {
+                if (CollabPermissionEngine.HasAnyHiddenBitableFieldForTable(ctx, op.targetScope)) {
+                    bool plChanged = false;
+                    bool ivChanged = false;
+                    string newPl = CollabPermissionEngine.RedactCellsObjectJson(ctx, op.targetScope, op.payloadJson, out plChanged);
+                    string newIv = CollabPermissionEngine.RedactCellsObjectJson(ctx, op.targetScope, op.invertJson, out ivChanged);
+                    if (plChanged || ivChanged) {
+                        CollabOp masked = op.Clone();
+                        masked.payloadJson = newPl;
+                        masked.invertJson = newIv;
+                        return masked;
+                    }
+                }
+            }
+        }
+        return op;
+    }
+
+    // 服务端 JoinAck 下发 .zbit JSON 快照前按隐藏字段脱敏。
+    public static string RedactBitableSnapshotJson(CollabUserCtx ctx, string jsonText) {
+        if (ctx == null || jsonText == null || jsonText == "") { return jsonText; }
+        if (CollabPermissionEngine.HasBit(ctx.baseBits, CollabPermBits.Manage)) { return jsonText; }
+        bool hasHiddenRule = false;
+        for (int i = 0; i < ctx.rules.Count; i = i + 1) {
+            if (ctx.rules[i].scopeKind == CollabScopeKind.BitableField && ctx.rules[i].hidden) {
+                hasHiddenRule = true;
+                break;
+            }
+        }
+        if (!hasHiddenRule) { return jsonText; }
+        JsonValue root = CollabJsonUtil.SafeParse(jsonText);
+        if (root == null || !root.IsObject()) { return jsonText; }
+        JsonValue tablesVal = root.Get("tables");
+        if (tablesVal == null || !tablesVal.IsArray() || tablesVal.items == null) { return jsonText; }
+        for (int ti = 0; ti < tablesVal.items.Count; ti = ti + 1) {
+            JsonValue jt = tablesVal.items[ti];
+            if (!jt.IsObject()) { continue; }
+            string tid = jt.Str("id", "");
+            JsonValue jfArr = jt.Get("fields");
+            List<string> hiddenFids = new List<string>();
+            if (jfArr != null && jfArr.IsArray() && jfArr.items != null) {
+                for (int fi = 0; fi < jfArr.items.Count; fi = fi + 1) {
+                    JsonValue jf = jfArr.items[fi];
+                    string fid = jf.Str("id", "");
+                    if (CollabPermissionEngine.IsBitableFieldHidden(ctx, tid, fid)) {
+                        hiddenFids.Add(fid);
+                        jf.Set("hidden", JsonValue.NewBool(true));
+                    }
+                }
+            }
+            if (hiddenFids.Count > 0) {
+                JsonValue jrArr = jt.Get("records");
+                if (jrArr != null && jrArr.IsArray() && jrArr.items != null) {
+                    for (int ri = 0; ri < jrArr.items.Count; ri = ri + 1) {
+                        JsonValue cells = jrArr.items[ri].Get("cells");
+                        if (cells != null && cells.IsObject() && cells.keys != null) {
+                            for (int ci = cells.keys.Count - 1; ci >= 0; ci = ci - 1) {
+                                bool hideThis = false;
+                                for (int hi = 0; hi < hiddenFids.Count; hi = hi + 1) {
+                                    if (cells.keys[ci] == hiddenFids[hi]) {
+                                        hideThis = true;
+                                        break;
+                                    }
+                                }
+                                if (hideThis) {
+                                    cells.keys.RemoveAt(ci);
+                                    cells.vals.RemoveAt(ci);
+                                }
+                            }
+                        }
+                        JsonValue clArr = jrArr.items[ri].Get("changeLogs");
+                        if (clArr != null && clArr.IsArray() && clArr.items != null) {
+                            for (int li = clArr.items.Count - 1; li >= 0; li = li - 1) {
+                                JsonValue clItem = clArr.items[li];
+                                string clFid = clItem != null ? clItem.Str("fieldId", "") : "";
+                                bool hideLog = false;
+                                for (int hi = 0; hi < hiddenFids.Count; hi = hi + 1) {
+                                    if (clFid == hiddenFids[hi]) {
+                                        hideLog = true;
+                                        break;
+                                    }
+                                }
+                                if (hideLog) {
+                                    clArr.items.RemoveAt(li);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return root.ToJson();
+    }
+}

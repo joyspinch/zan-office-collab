@@ -1,0 +1,20 @@
+using System;
+using System.Collections.Generic;
+namespace Zan.Office.Collab;
+
+// 引擎驱动接口：四大引擎（Bitable/Xlsx/Pptx/Docx）实现各自薄适配。
+public abstract class ICollabDocDriver {
+    public abstract CollabDocKind DocKind();
+    public abstract string ExportSnapshot();
+    public abstract bool ImportSnapshot(string snapshotData);
+    public abstract CollabApplyResult ApplyOp(CollabOp op);
+    public abstract bool ApplyInvert(CollabOp op);
+    public abstract CollabOp TransformOp(CollabOp pendingOp, CollabOp appliedRemoteOp);
+    public virtual List<CollabOp> TransformOpSplit(CollabOp pendingOp, CollabOp appliedRemoteOp) {
+        List<CollabOp> res = new List<CollabOp>();
+        CollabOp single = this.TransformOp(pendingOp, appliedRemoteOp);
+        if (single != null) { res.Add(single); }
+        return res;
+    }
+    public abstract CollabTargetMeta ExtractTargetMeta(CollabOp op);
+}

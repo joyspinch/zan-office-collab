@@ -1,0 +1,28 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+namespace Zan.Office.Collab;
+
+// 分布式防碰撞 ID 生成器（clientId + 单调序列，避免多端离线自增 ID 撞车）。
+public class CollabIdGen {
+    public string clientId;
+    public long seq;
+
+    public CollabIdGen(string clientId) {
+        this.clientId = (clientId == null || clientId == "") ? "cli_0" : clientId;
+        this.seq = 1L;
+    }
+
+    public string NextId(string prefix) {
+        string p = (prefix == null || prefix == "") ? "id" : prefix;
+        string outId = p + "_" + this.clientId + "_" + this.seq.ToString();
+        this.seq = this.seq + 1L;
+        return outId;
+    }
+
+    public long NextClock() {
+        long c = this.seq;
+        this.seq = this.seq + 1L;
+        return c;
+    }
+}

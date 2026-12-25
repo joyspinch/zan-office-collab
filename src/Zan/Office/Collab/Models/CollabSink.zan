@@ -1,0 +1,11 @@
+using System;
+using System.Collections.Generic;
+namespace Zan.Office.Collab;
+
+// 协同收件箱契约（使用显式接口类替代保留闭包，彻底杜绝 ARC 引用环）。
+public abstract class CollabSink {
+    public abstract void OnEnvelope(CollabEnvelope env);
+    public abstract void OnConnectionChanged(bool connected);
+    // 宿主线程排空消息后调用。返回下次需要唤醒的单调时刻，0 表示无需唤醒。
+    public virtual long PollSync(long nowMs) { return 0L; }
+}

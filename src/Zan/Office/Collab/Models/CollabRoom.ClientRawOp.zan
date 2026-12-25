@@ -1,0 +1,15 @@
+using System;
+using System.Collections.Generic;
+namespace Zan.Office.Collab;
+
+public class CollabClientRawOp {
+    public long serverRev;
+    public long seq;
+    public CollabOp rawOp;
+
+    public CollabClientRawOp(long serverRev, long seq, CollabOp rawOp) {
+        this.serverRev = serverRev;
+        this.seq = seq;
+        this.rawOp = rawOp;
+    }
+}

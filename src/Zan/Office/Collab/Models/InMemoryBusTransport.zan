@@ -1,0 +1,54 @@
+using System;
+using System.Collections.Generic;
+namespace Zan.Office.Collab;
+
+// 内存协同总线端点（同进程多端协同、离线仿真与自动化门禁用）。
+public class InMemoryBusTransport : ICollabTransport {
+    public string clientId;
+    public bool online;
+    public List<CollabEnvelope> offlineHold;
+    weak CollabSink sink;
+    weak InMemoryCollabBus bus;
+
+    public InMemoryBusTransport(string clientId, InMemoryCollabBus bus) {
+        this.clientId = clientId == null ? "" : clientId;
+        this.online = true;
+        this.offlineHold = new List<CollabEnvelope>();
+        this.sink = null;
+        this.bus = bus;
+    }
+
+    public override bool IsConnected() { return this.online; }
+
+    public override void SetSink(CollabSink sink) {
+        this.sink = sink;
+    }
+
+    public override bool SendEnvelope(CollabEnvelope env) {
+        if (!this.online || env == null) { return false; }
+        InMemoryCollabBus b = this.bus;
+        if (b == null) { return false; }
+        b.SendFromClient(this.clientId, env.EncodeJson());
+        return true;
+    }
+
+    public void DeliverRaw(string rawJson) {
+        CollabEnvelope env = CollabEnvelope.DecodeJson(rawJson);
+        if (env == null) { return; }
+        if (!this.online) {
+            this.offlineHold.Add(env);
+            return;
+        }
+        CollabSink s = this.sink;
+        if (s != null) { s.OnEnvelope(env); }
+    }
+
+    public void SetOnline(bool ok) {
+        this.online = ok;
+        CollabSink s = this.sink;
+        if (s != null) { s.OnConnectionChanged(ok); }
+        if (ok) {
+            this.offlineHold.Clear();
+        }
+    }
+}

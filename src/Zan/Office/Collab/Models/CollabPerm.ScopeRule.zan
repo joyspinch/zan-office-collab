@@ -1,0 +1,116 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+using Zan.Office.Core;
+namespace Zan.Office.Collab;
+
+// 细粒度作用域权限规则（由公司权限中心/房间配置下发）。
+public class CollabScopeRule {
+    public CollabScopeKind scopeKind;
+    public string targetScope;      // sheetId / tableId / slideIdx（""=全匹配）
+    public string targetId;         // fieldId / shapeId / sectionId
+    public string rangeA1;          // Excel A1 区域，如 "A1:C10" 或 "B2"
+    public string ownerFieldId;     // Bitable 行级规则匹配的字段 ID（如负责人字段）
+    public string matchValue;       // "" = 自动匹配 currentUser.userId 或 userName
+    public int allowBits;           // 显式允许位（0=不额外放行）
+    public int denyBits;            // 显式拒绝位（如 Edit=4 表示只读保护）
+    public bool hidden;             // 脱敏隐藏（服务端下发时剔除或掩码）
+
+    public CollabScopeRule() {
+        this.scopeKind = CollabScopeKind.Doc;
+        this.targetScope = "";
+        this.targetId = "";
+        this.rangeA1 = "";
+        this.ownerFieldId = "";
+        this.matchValue = "";
+        this.allowBits = 0;
+        this.denyBits = 0;
+        this.hidden = false;
+    }
+
+    public static CollabScopeRule SheetLock(string sheetId, string rangeA1) {
+        CollabScopeRule r = new CollabScopeRule();
+        r.scopeKind = CollabScopeKind.SheetRange;
+        r.targetScope = sheetId == null ? "" : sheetId;
+        r.rangeA1 = rangeA1 == null ? "" : rangeA1;
+        r.denyBits = CollabPermBits.Edit;
+        return r;
+    }
+
+    public static CollabScopeRule BitableFieldRule(string tableId, string fieldId, bool readOnly, bool hidden) {
+        CollabScopeRule r = new CollabScopeRule();
+        r.scopeKind = CollabScopeKind.BitableField;
+        r.targetScope = tableId == null ? "" : tableId;
+        r.targetId = fieldId == null ? "" : fieldId;
+        r.denyBits = (readOnly || hidden) ? CollabPermBits.Edit : 0;
+        r.hidden = hidden;
+        return r;
+    }
+
+    public static CollabScopeRule BitableRowOwnerOnly(string tableId, string ownerFieldId) {
+        CollabScopeRule r = new CollabScopeRule();
+        r.scopeKind = CollabScopeKind.BitableRowOwner;
+        r.targetScope = tableId == null ? "" : tableId;
+        r.ownerFieldId = ownerFieldId == null ? "" : ownerFieldId;
+        r.denyBits = CollabPermBits.Edit;
+        return r;
+    }
+
+    public static CollabScopeRule SlideLock(string slideIdx, string shapeId) {
+        CollabScopeRule r = new CollabScopeRule();
+        r.scopeKind = CollabScopeKind.SlideObject;
+        r.targetScope = slideIdx == null ? "" : slideIdx;
+        r.targetId = shapeId == null ? "" : shapeId;
+        r.denyBits = CollabPermBits.Edit;
+        return r;
+    }
+
+    public CollabScopeRule Clone() {
+        CollabScopeRule r = new CollabScopeRule();
+        r.scopeKind = this.scopeKind;
+        r.targetScope = this.targetScope;
+        r.targetId = this.targetId;
+        r.rangeA1 = this.rangeA1;
+        r.ownerFieldId = this.ownerFieldId;
+        r.matchValue = this.matchValue;
+        r.allowBits = this.allowBits;
+        r.denyBits = this.denyBits;
+        r.hidden = this.hidden;
+        return r;
+    }
+
+    public void WriteJson(JsonWriter w) {
+        w.Obj()
+            .Set("scopeKind", (long)((int)this.scopeKind))
+            .Set("targetScope", this.targetScope == null ? "" : this.targetScope)
+            .Set("targetId", this.targetId == null ? "" : this.targetId)
+            .Set("rangeA1", this.rangeA1 == null ? "" : this.rangeA1)
+            .Set("ownerFieldId", this.ownerFieldId == null ? "" : this.ownerFieldId)
+            .Set("matchValue", this.matchValue == null ? "" : this.matchValue)
+            .Set("allowBits", (long)this.allowBits)
+            .Set("denyBits", (long)this.denyBits)
+            .Set("hidden", this.hidden)
+        .EndObj();
+    }
+
+    public static CollabScopeRule FromDoc(JsonDoc doc, int slot) {
+        if (doc == null || slot < 0 || doc.KindAt(slot) != 5) { return null; }
+        CollabScopeRule r = new CollabScopeRule();
+        int sk = doc.Int(slot, "scopeKind", 0);
+        if (sk == 1) { r.scopeKind = CollabScopeKind.SheetRange; }
+        else if (sk == 2) { r.scopeKind = CollabScopeKind.BitableField; }
+        else if (sk == 3) { r.scopeKind = CollabScopeKind.BitableRowOwner; }
+        else if (sk == 4) { r.scopeKind = CollabScopeKind.DocSection; }
+        else if (sk == 5) { r.scopeKind = CollabScopeKind.SlideObject; }
+        else { r.scopeKind = CollabScopeKind.Doc; }
+        r.targetScope = doc.Str(slot, "targetScope", "");
+        r.targetId = doc.Str(slot, "targetId", "");
+        r.rangeA1 = doc.Str(slot, "rangeA1", "");
+        r.ownerFieldId = doc.Str(slot, "ownerFieldId", "");
+        r.matchValue = doc.Str(slot, "matchValue", "");
+        r.allowBits = doc.Int(slot, "allowBits", 0);
+        r.denyBits = doc.Int(slot, "denyBits", 0);
+        r.hidden = doc.Bool(slot, "hidden", false);
+        return r;
+    }
+}

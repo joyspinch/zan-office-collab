@@ -1,0 +1,41 @@
+using System;
+using System.Collections.Generic;
+namespace Zan.Office.Collab;
+
+// 进程内协同总线（将多端 InMemoryBusTransport 直接连到 CollabServerRoom）。
+public class InMemoryCollabBus {
+    public CollabServerRoom room;
+    public Dictionary<string, InMemoryBusTransport> endpoints;
+    public Dictionary<string, CollabUserCtx> authUsers;
+
+    public InMemoryCollabBus(CollabServerRoom room) {
+        this.room = room;
+        this.endpoints = new Dictionary<string, InMemoryBusTransport>();
+        this.authUsers = new Dictionary<string, CollabUserCtx>();
+    }
+
+    public InMemoryBusTransport ConnectClient(string clientId, CollabUserCtx authoritativeCtx) {
+        InMemoryBusTransport t = new InMemoryBusTransport(clientId, this);
+        this.endpoints[clientId] = t;
+        if (authoritativeCtx != null) {
+            this.authUsers[clientId] = authoritativeCtx;
+        }
+        return t;
+    }
+
+    public void SendFromClient(string senderClientId, string rawJson) {
+        if (this.room == null) { return; }
+        CollabEnvelope env = CollabEnvelope.DecodeJson(rawJson);
+        if (env == null) { return; }
+        CollabUserCtx authCtx = null;
+        this.authUsers.TryGetValue(senderClientId, out authCtx);
+        List<CollabDispatchItem> outs = this.room.ProcessEnvelope(senderClientId, authCtx, env);
+        for (int i = 0; i < outs.Count; i = i + 1) {
+            CollabDispatchItem item = outs[i];
+            InMemoryBusTransport ep = null;
+            if (this.endpoints.TryGetValue(item.targetClientId, out ep) && ep != null) {
+                ep.DeliverRaw(item.envelope.EncodeJson());
+            }
+        }
+    }
+}

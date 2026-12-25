@@ -1,0 +1,19 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+using Zan.Office.Core;
+namespace Zan.Office.Collab;
+
+// 权限判定结果。
+public class CollabPermResult {
+    public bool allowed;
+    public string reason;
+
+    public CollabPermResult(bool allowed, string reason) {
+        this.allowed = allowed;
+        this.reason = reason == null ? "" : reason;
+    }
+
+    public static CollabPermResult Allow() { return new CollabPermResult(true, ""); }
+    public static CollabPermResult Deny(string reason) { return new CollabPermResult(false, reason); }
+}

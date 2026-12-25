@@ -1,0 +1,50 @@
+using System;
+using System.Collections.Generic;
+using Zan.Json;
+namespace Zan.Office.Collab;
+
+// 命名历史版本元数据（传输与时间线展示用，不含大快照体）。
+public class CollabVersionMeta {
+    public string versionId;
+    public long rev;
+    public string label;
+    public string authorId;
+    public string authorName;
+    public long createdAtMs;
+
+    public CollabVersionMeta(string versionId, long rev, string label, string authorId, string authorName, long createdAtMs) {
+        this.versionId = versionId == null ? "" : versionId;
+        this.rev = rev;
+        this.label = (label == null || label == "") ? ("版本 r" + rev.ToString()) : label;
+        this.authorId = authorId == null ? "" : authorId;
+        this.authorName = (authorName == null || authorName == "") ? "系统" : authorName;
+        this.createdAtMs = createdAtMs > 0L ? createdAtMs : DateTime.UtcNow().ToUnixMilliseconds();
+    }
+
+    public CollabVersionMeta Clone() {
+        return new CollabVersionMeta(this.versionId, this.rev, this.label, this.authorId, this.authorName, this.createdAtMs);
+    }
+
+    public void WriteJson(JsonWriter w) {
+        w.Obj()
+            .Set("versionId", this.versionId == null ? "" : this.versionId)
+            .Set("rev", this.rev)
+            .Set("label", this.label == null ? "" : this.label)
+            .Set("authorId", this.authorId == null ? "" : this.authorId)
+            .Set("authorName", this.authorName == null ? "" : this.authorName)
+            .Set("createdAtMs", this.createdAtMs)
+        .EndObj();
+    }
+
+    public static CollabVersionMeta FromDoc(JsonDoc doc, int slot) {
+        if (doc == null || slot < 0 || doc.KindAt(slot) != 5) { return null; }
+        return new CollabVersionMeta(
+            doc.Str(slot, "versionId", ""),
+            doc.Long(slot, "rev", 0L),
+            doc.Str(slot, "label", ""),
+            doc.Str(slot, "authorId", ""),
+            doc.Str(slot, "authorName", ""),
+            doc.Long(slot, "createdAtMs", 0L)
+        );
+    }
+}

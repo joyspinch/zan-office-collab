@@ -1,0 +1,24 @@
+using System;
+using System.Collections.Generic;
+namespace Zan.Office.Collab;
+
+// 应用操作返回结果。
+public class CollabApplyResult {
+    public bool ok;
+    public string error;
+    public string actualInvertJson; // 执行前采集的真实逆操作 JSON（用于回滚/个人撤销）
+
+    public CollabApplyResult(bool ok, string error, string invertJson) {
+        this.ok = ok;
+        this.error = error == null ? "" : error;
+        this.actualInvertJson = invertJson == null ? "{}" : invertJson;
+    }
+
+    public static CollabApplyResult Ok(string invertJson) {
+        return new CollabApplyResult(true, "", invertJson);
+    }
+
+    public static CollabApplyResult Fail(string err) {
+        return new CollabApplyResult(false, err, "{}");
+    }
+}
