@@ -64,7 +64,7 @@ public static class CollabPermissionEngine {
             return CollabPermResult.Deny("缺少用户上下文或操作描述");
         }
         if (op.opType == "xlsx.set_cells") {
-            XlsxCellBatch batch = XlsxCellBatch.Parse(op.payloadJson);
+            XlsxCellBatch? batch = XlsxCellBatch.Parse(op.payloadJson);
             if (batch == null || op.docKind != CollabDocKind.Xlsx) { return CollabPermResult.Deny("单元格批次无效"); }
             return batch.Check(ctx, op, meta);
         }
@@ -116,13 +116,13 @@ public static class CollabPermissionEngine {
             } else if (op.docKind == CollabDocKind.Bitable && rule.scopeKind == CollabScopeKind.BitableField) {
                 if (op.opType == "bitable.add_record") {
                     bool plOk = false;
-                    JsonValue pl = CollabJsonUtil.SafeParseObjectOrEmpty(op.payloadJson, out plOk);
+                    JsonValue? pl = CollabJsonUtil.SafeParseObjectOrEmpty(op.payloadJson, out plOk);
                     if (!plOk) {
                         if (rule.hidden || CollabPermissionEngine.HasBit(rule.denyBits, needBit)) {
                             return CollabPermResult.Deny("新增记录载荷 JSON 无效");
                         }
                     }
-                    JsonValue cells = (pl != null && pl.IsObject()) ? pl.Get("cells") : null;
+                    JsonValue? cells = (pl != null && pl.IsObject()) ? pl.Get("cells") : null;
                     if (cells != null && cells.IsObject() && cells.keys != null) {
                         for (int ci = 0; ci < cells.keys.Count; ci = ci + 1) {
                             string cellFid = cells.keys[ci];
@@ -236,9 +236,9 @@ public static class CollabPermissionEngine {
     static string RedactCellsObjectJson(CollabUserCtx ctx, string tableId, string jsonText, out bool changed) {
         changed = false;
         if (jsonText == null || jsonText == "" || jsonText == "{}") { return jsonText; }
-        JsonValue jo = CollabJsonUtil.SafeParse(jsonText);
+        JsonValue? jo = CollabJsonUtil.SafeParse(jsonText);
         if (jo == null || !jo.IsObject()) { return jsonText; }
-        JsonValue cells = jo.Get("cells");
+        JsonValue? cells = jo.Get("cells");
         if (cells != null && cells.IsObject() && cells.keys != null) {
             for (int ci = cells.keys.Count - 1; ci >= 0; ci = ci - 1) {
                 if (CollabPermissionEngine.IsBitableFieldHidden(ctx, tableId, cells.keys[ci])) {
@@ -263,8 +263,9 @@ public static class CollabPermissionEngine {
     }
 
     // 服务端广播前按用户权限裁剪敏感 Op（例如隐藏字段的值不发往无权终端）。
-    public static CollabOp FilterOpForUser(CollabUserCtx ctx, CollabOp op) {
+    public static CollabOp? FilterOpForUser(CollabUserCtx? ctx, CollabOp? op) {
         if (op == null) { return null; }
+        if (ctx == null) { return op; }
         if (op.docKind == CollabDocKind.Bitable) {
             if (op.opType == "bitable.set_cell") {
                 if (CollabPermissionEngine.IsBitableFieldHidden(ctx, op.targetScope, op.fieldOrProp)) {
@@ -303,7 +304,7 @@ public static class CollabPermissionEngine {
             }
         }
         if (!hasHiddenRule) { return jsonText; }
-        JsonValue root = CollabJsonUtil.SafeParse(jsonText);
+        JsonValue? root = CollabJsonUtil.SafeParse(jsonText);
         if (root == null || !root.IsObject()) { return jsonText; }
         JsonValue tablesVal = root.Get("tables");
         if (tablesVal == null || !tablesVal.IsArray() || tablesVal.items == null) { return jsonText; }

@@ -60,7 +60,7 @@ public class XlsxCellBatch {
         return w.ToJson();
     }
 
-    public CollabOp Build(int sheetId) {
+    public CollabOp? Build(int sheetId) {
         if (this.invalid || sheetId <= 0 || this.keys.Count == 0) { return null; }
         CollabOp op = new CollabOp();
         op.docKind = CollabDocKind.Xlsx;
@@ -71,10 +71,10 @@ public class XlsxCellBatch {
         return op;
     }
 
-    internal static XlsxCellBatch Parse(string payload) {
+    internal static XlsxCellBatch? Parse(string payload) {
         if (payload == null || payload.Length == 0 || payload.Length > XlsxCellBatch.MaxBytes) { return null; }
         try {
-            return JsonDoc.ParseScoped<XlsxCellBatch>(payload, doc => {
+            return JsonDoc.ParseScoped<XlsxCellBatch?>(payload, doc => {
                 if (doc == null || doc.root < 0 || doc.KindAt(doc.root) != 5) { return null; }
                 int cellsSlot = doc.Get(doc.root, "cells");
                 if (cellsSlot < 0 || doc.KindAt(cellsSlot) != 4) { return null; }
@@ -90,7 +90,7 @@ public class XlsxCellBatch {
                     int rawSlot = doc.Get(item, "value");
                     if (rawSlot < 0) { return null; }
                     int vk = doc.KindAt(rawSlot);
-                    CellValue v = null;
+                    CellValue v = CellValue.Blank();
                     if (vk == 0) { v = CellValue.Blank(); }
                     else if (vk == 1) { v = CellValue.Bool(doc.BoolAt(rawSlot, false)); }
                     else if (vk == 3) { v = CellValue.Text(doc.StrAt(rawSlot, "")); }
@@ -120,7 +120,7 @@ public class XlsxCellBatch {
     }
 
     internal static CollabApplyResult Apply(Workbook wb, Sheet sh, WorkbookCalculation calc, string payload) {
-        XlsxCellBatch batch = XlsxCellBatch.Parse(payload);
+        XlsxCellBatch? batch = XlsxCellBatch.Parse(payload);
         if (batch == null) { return CollabApplyResult.Fail("单元格批次无效或超限"); }
         XlsxCellBatch before = new XlsxCellBatch();
         foreach (long key in batch.keys) {
@@ -143,9 +143,9 @@ public class XlsxCellBatch {
     // 行列移动同时更新正、逆地址。任一目标被删除，整批失效。
     internal static CollabOp Transform(XlsxCollabDriver driver, CollabOp op, CollabOp remote) {
         CollabOp result = op.Clone();
-        XlsxCellBatch batch = XlsxCellBatch.Parse(op.payloadJson);
+        XlsxCellBatch? batch = XlsxCellBatch.Parse(op.payloadJson);
         if (batch == null) { return result; }
-        XlsxCellBatch inverse = XlsxCellBatch.Parse(op.invertJson);
+        XlsxCellBatch? inverse = XlsxCellBatch.Parse(op.invertJson);
         CollabOp cell = new CollabOp();
         cell.targetScope = op.targetScope;
         cell.opType = "xlsx.set_cell";
@@ -167,8 +167,8 @@ public class XlsxCellBatch {
         return result;
     }
 
-    internal static XlsxCellBatch Targets(string payload) {
-        XlsxCellBatch batch = XlsxCellBatch.Parse(payload);
+    internal static XlsxCellBatch? Targets(string payload) {
+        XlsxCellBatch? batch = XlsxCellBatch.Parse(payload);
         if (batch != null) { batch.values.Clear(); }
         return batch;
     }
@@ -177,14 +177,14 @@ public class XlsxCellBatch {
         return op.opType == "xlsx.set_cell" || op.opType == "xlsx.set_cells";
     }
 
-    internal static bool Overlaps(CollabOp op, CollabOp remote, XlsxCellBatch targets) {
+    internal static bool Overlaps(CollabOp op, CollabOp remote, XlsxCellBatch? targets) {
         if (op.targetScope != remote.targetScope || !XlsxCellBatch.IsWrite(op)) { return false; }
         if (targets == null && op.opType == "xlsx.set_cell") { return op.targetId == remote.targetId; }
         int r = 0; int c = 0;
         if (op.opType == "xlsx.set_cell") {
-            return A1.TryParseCell(op.targetId, out r, out c) && targets.seen.Contains(Sheet.PackCellKey(r, c));
+            return targets != null && A1.TryParseCell(op.targetId, out r, out c) && targets.seen.Contains(Sheet.PackCellKey(r, c));
         }
-        XlsxCellBatch batch = op.BatchTargets();
+        XlsxCellBatch? batch = op.BatchTargets();
         if (batch == null) { return false; }
         if (targets == null) {
             return A1.TryParseCell(remote.targetId, out r, out c) && batch.seen.Contains(Sheet.PackCellKey(r, c));

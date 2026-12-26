@@ -21,10 +21,10 @@ public class CollabOp {
     public long timestampMs;
 
     // 撤销历史会反复与远端写入比较，仅按需缓存批次坐标。换载荷后重新解析。
-    private string indexedPayload;
-    private XlsxCellBatch indexedCells;
+    private string indexedPayload = "";
+    private XlsxCellBatch? indexedCells = null;
 
-    internal XlsxCellBatch BatchTargets() {
+    internal XlsxCellBatch? BatchTargets() {
         if (this.indexedCells == null || this.indexedPayload != this.payloadJson) {
             this.indexedCells = XlsxCellBatch.Targets(this.payloadJson);
             this.indexedPayload = this.payloadJson;
@@ -113,7 +113,7 @@ public class CollabOp {
         return w.ToJson();
     }
 
-    public static CollabOp FromDoc(JsonDoc doc, int slot) {
+    public static CollabOp? FromDoc(JsonDoc doc, int slot) {
         if (doc == null || slot < 0 || doc.KindAt(slot) != 5) { return null; }
         CollabOp op = new CollabOp();
         op.opId = doc.Str(slot, "opId", "");
@@ -133,10 +133,10 @@ public class CollabOp {
         return op;
     }
 
-    public static CollabOp FromJson(string jsonText) {
+    public static CollabOp? FromJson(string jsonText) {
         if (jsonText == null || jsonText.Length == 0) { return null; }
         try {
-            return JsonDoc.ParseScoped<CollabOp>(jsonText, doc => CollabOp.FromDoc(doc, doc.root));
+            return JsonDoc.ParseScoped<CollabOp?>(jsonText, doc => CollabOp.FromDoc(doc, doc.root));
         } catch (Exception) {
             return null;
         }

@@ -36,7 +36,7 @@ public class CollabVersionMeta {
         .EndObj();
     }
 
-    public static CollabVersionMeta FromDoc(JsonDoc doc, int slot) {
+    public static CollabVersionMeta? FromDoc(JsonDoc doc, int slot) {
         if (doc == null || slot < 0 || doc.KindAt(slot) != 5) { return null; }
         return new CollabVersionMeta(
             doc.Str(slot, "versionId", ""),

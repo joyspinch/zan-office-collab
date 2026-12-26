@@ -26,13 +26,13 @@ public class BitableCollabDriver : ICollabDocDriver {
 
     public override bool ImportSnapshot(string snapshotData) {
         string err = "";
-        BitableBase loaded = BitableCodec.FromJson(snapshotData, out err);
+        BitableBase? loaded = BitableCodec.FromJson(snapshotData, out err);
         if (loaded == null) { return false; }
         this.doc = loaded;
         return true;
     }
 
-    BitableTable ResolveTable(string tableId) {
+    BitableTable? ResolveTable(string tableId) {
         if (this.doc == null) { return null; }
         if (tableId != null && tableId != "") {
             for (int i = 0; i < this.doc.tables.Count; i = i + 1) {
@@ -47,14 +47,14 @@ public class BitableCollabDriver : ICollabDocDriver {
         CollabTargetMeta meta = new CollabTargetMeta();
         if (op == null) { return meta; }
         meta.isStructuralOp = CollabPermissionEngine.IsStructuralOpType(op.opType);
-        BitableTable tbl = this.ResolveTable(op.targetScope);
+        BitableTable? tbl = this.ResolveTable(op.targetScope);
         if (tbl != null) { meta.resolvedScope = tbl.id; }
         if (tbl == null || op.targetId == "") { return meta; }
-        BitableRecord rec = tbl.GetRecord(op.targetId);
+        BitableRecord? rec = tbl.GetRecord(op.targetId);
         if (rec != null) {
             for (int i = 0; i < tbl.fields.Count; i = i + 1) {
                 FieldDef f = tbl.fields[i];
-                CellData cd = rec.GetCell(f.id);
+                CellData? cd = rec.GetCell(f.id);
                 if (cd != null && cd.hasValue) {
                     meta.fieldValues[f.id] = cd.DisplayText(f);
                 }
@@ -65,17 +65,17 @@ public class BitableCollabDriver : ICollabDocDriver {
 
     public override CollabApplyResult ApplyOp(CollabOp op) {
         if (op == null || this.doc == null) { return CollabApplyResult.Fail("空操作或文档"); }
-        BitableTable tbl = this.ResolveTable(op.targetScope);
+        BitableTable? tbl = this.ResolveTable(op.targetScope);
         if (tbl == null) { return CollabApplyResult.Fail("目标数据表不存在：" + op.targetScope); }
         bool plOk = false;
-        JsonValue pl = CollabJsonUtil.SafeParseObjectOrEmpty(op.payloadJson, out plOk);
+        JsonValue? pl = CollabJsonUtil.SafeParseObjectOrEmpty(op.payloadJson, out plOk);
         if (!plOk || pl == null) { return CollabApplyResult.Fail("操作载荷 JSON 无效"); }
 
         if (op.opType == "bitable.set_cell") {
-            BitableRecord rec = tbl.GetRecord(op.targetId);
-            FieldDef f = tbl.GetField(op.fieldOrProp);
+            BitableRecord? rec = tbl.GetRecord(op.targetId);
+            FieldDef? f = tbl.GetField(op.fieldOrProp);
             if (rec == null || f == null) { return CollabApplyResult.Fail("记录或字段不存在"); }
-            CellData oldCd = rec.GetCell(f.id);
+            CellData? oldCd = rec.GetCell(f.id);
             string oldRaw = "";
             bool hadOld = (oldCd != null && oldCd.hasValue);
             if (hadOld && oldCd != null) {
@@ -107,11 +107,11 @@ public class BitableCollabDriver : ICollabDocDriver {
                 tbl.records.Add(nr);
                 tbl.RebuildIndexes();
             }
-            BitableRecord rec = tbl.GetRecord(rid);
+            BitableRecord? rec = tbl.GetRecord(rid);
             JsonValue cells = pl.Get("cells");
             if (rec != null && cells != null && cells.IsObject() && cells.keys != null) {
                 for (int i = 0; i < cells.keys.Count; i = i + 1) {
-                    FieldDef f = tbl.GetField(cells.keys[i]);
+                    FieldDef? f = tbl.GetField(cells.keys[i]);
                     if (f != null) {
                         rec.SetCell(f.id, CellData.ParseInput(f, cells.vals[i].AsString("")));
                     }
@@ -124,13 +124,13 @@ public class BitableCollabDriver : ICollabDocDriver {
         }
 
         if (op.opType == "bitable.delete_record") {
-            BitableRecord rec = tbl.GetRecord(op.targetId);
+            BitableRecord? rec = tbl.GetRecord(op.targetId);
             if (rec == null) { return CollabApplyResult.Fail("记录不存在"); }
             JsonValue inv = JsonValue.NewObject();
             JsonValue cells = JsonValue.NewObject();
             for (int i = 0; i < tbl.fields.Count; i = i + 1) {
                 FieldDef f = tbl.fields[i];
-                CellData cd = rec.GetCell(f.id);
+                CellData? cd = rec.GetCell(f.id);
                 if (cd != null && cd.hasValue) {
                     cells.PutStr(f.id, f.kind == FieldKind.Number ? NumText.Encode(cd.number) : cd.DisplayText(f));
                 }
@@ -163,7 +163,7 @@ public class BitableCollabDriver : ICollabDocDriver {
         }
 
         if (op.opType == "bitable.rename_field") {
-            FieldDef f = tbl.GetField(op.fieldOrProp != "" ? op.fieldOrProp : op.targetId);
+            FieldDef? f = tbl.GetField(op.fieldOrProp != "" ? op.fieldOrProp : op.targetId);
             if (f == null) { return CollabApplyResult.Fail("字段不存在"); }
             string oldName = f.name;
             string newName = pl.Str("name", "");
@@ -176,7 +176,7 @@ public class BitableCollabDriver : ICollabDocDriver {
         }
 
         if (op.opType == "bitable.resize_field") {
-            FieldDef f = tbl.GetField(op.fieldOrProp != "" ? op.fieldOrProp : op.targetId);
+            FieldDef? f = tbl.GetField(op.fieldOrProp != "" ? op.fieldOrProp : op.targetId);
             if (f == null) { return CollabApplyResult.Fail("字段不存在"); }
             int oldW = f.widthPx;
             int nw = pl.Int("widthPx", oldW);
@@ -190,7 +190,7 @@ public class BitableCollabDriver : ICollabDocDriver {
 
         if (op.opType == "bitable.delete_field") {
             string fid = op.fieldOrProp != "" ? op.fieldOrProp : op.targetId;
-            FieldDef f = tbl.GetField(fid);
+            FieldDef? f = tbl.GetField(fid);
             if (f == null) { return CollabApplyResult.Fail("字段不存在"); }
             if (!tbl.RemoveField(fid)) { return CollabApplyResult.Fail("主字段或唯一字段不可删除"); }
             BitableFormulaEngine.RecalcAll(tbl);
@@ -200,7 +200,7 @@ public class BitableCollabDriver : ICollabDocDriver {
 
         if (op.opType == "bitable.set_formula") {
             string fid = op.fieldOrProp != "" ? op.fieldOrProp : op.targetId;
-            FieldDef f = tbl.GetField(fid);
+            FieldDef? f = tbl.GetField(fid);
             if (f == null || f.kind != FieldKind.Formula) {
                 return CollabApplyResult.Fail("公式字段不存在：" + fid);
             }
@@ -215,12 +215,12 @@ public class BitableCollabDriver : ICollabDocDriver {
         }
 
         if (op.opType == "bitable.add_comment") {
-            BitableRecord rec = tbl.GetRecord(op.targetId);
+            BitableRecord? rec = tbl.GetRecord(op.targetId);
             if (rec == null) { return CollabApplyResult.Fail("记录不存在：" + op.targetId); }
             string author = pl.Str("author", op.userId != "" ? op.userId : "协作者");
             string body = pl.Str("body", "");
             if (body.Trim() == "") { return CollabApplyResult.Fail("评论内容不能为空"); }
-            BitableComment cm = this.doc.AddRecordComment(tbl.id, rec.id, author, body);
+            BitableComment? cm = this.doc.AddRecordComment(tbl.id, rec.id, author, body);
             if (cm == null) { return CollabApplyResult.Fail("发表评论失败"); }
             JsonValue inv = JsonValue.NewObject();
             inv.PutStr("commentId", cm.id);
@@ -232,15 +232,15 @@ public class BitableCollabDriver : ICollabDocDriver {
 
     public override bool ApplyInvert(CollabOp op) {
         if (op == null || this.doc == null) { return false; }
-        BitableTable tbl = this.ResolveTable(op.targetScope);
+        BitableTable? tbl = this.ResolveTable(op.targetScope);
         if (tbl == null) { return false; }
         bool invOk = false;
-        JsonValue inv = CollabJsonUtil.SafeParseObjectOrEmpty(op.invertJson, out invOk);
+        JsonValue? inv = CollabJsonUtil.SafeParseObjectOrEmpty(op.invertJson, out invOk);
         if (!invOk || inv == null || !inv.IsObject()) { return false; }
 
         if (op.opType == "bitable.set_cell") {
-            BitableRecord rec = tbl.GetRecord(op.targetId);
-            FieldDef f = tbl.GetField(op.fieldOrProp);
+            BitableRecord? rec = tbl.GetRecord(op.targetId);
+            FieldDef? f = tbl.GetField(op.fieldOrProp);
             if (rec == null || f == null) { return false; }
             if (!inv.Bool("had", false)) {
                 rec.SetCell(f.id, CellData.Empty());
@@ -261,11 +261,11 @@ public class BitableCollabDriver : ICollabDocDriver {
                 tbl.records.Add(nr);
                 tbl.RebuildIndexes();
             }
-            BitableRecord rec = tbl.GetRecord(op.targetId);
+            BitableRecord? rec = tbl.GetRecord(op.targetId);
             JsonValue cells = inv.Get("cells");
             if (rec != null && cells != null && cells.IsObject() && cells.keys != null) {
                 for (int i = 0; i < cells.keys.Count; i = i + 1) {
-                    FieldDef f = tbl.GetField(cells.keys[i]);
+                    FieldDef? f = tbl.GetField(cells.keys[i]);
                     if (f != null) {
                         rec.SetCell(f.id, CellData.ParseInput(f, cells.vals[i].AsString("")));
                     }
@@ -283,7 +283,7 @@ public class BitableCollabDriver : ICollabDocDriver {
             return tbl.RenameField(op.fieldOrProp != "" ? op.fieldOrProp : op.targetId, inv.Str("name", ""));
         }
         if (op.opType == "bitable.resize_field") {
-            FieldDef f = tbl.GetField(op.fieldOrProp != "" ? op.fieldOrProp : op.targetId);
+            FieldDef? f = tbl.GetField(op.fieldOrProp != "" ? op.fieldOrProp : op.targetId);
             if (f == null) { return false; }
             f.widthPx = inv.Int("widthPx", 140);
             return true;
@@ -302,7 +302,7 @@ public class BitableCollabDriver : ICollabDocDriver {
         }
         if (op.opType == "bitable.set_formula") {
             string fid = op.fieldOrProp != "" ? op.fieldOrProp : op.targetId;
-            FieldDef f = tbl.GetField(fid);
+            FieldDef? f = tbl.GetField(fid);
             if (f == null || f.kind != FieldKind.Formula) { return false; }
             f.formula = inv.Str("formula", "");
             BitableFormulaEngine.RecalcAll(tbl);

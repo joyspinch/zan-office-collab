@@ -25,15 +25,17 @@ public class InMemoryCollabBus {
 
     public void SendFromClient(string senderClientId, string rawJson) {
         if (this.room == null) { return; }
-        CollabEnvelope env = CollabEnvelope.DecodeJson(rawJson);
+        CollabEnvelope? env = CollabEnvelope.DecodeJson(rawJson);
         if (env == null) { return; }
-        CollabUserCtx authCtx = null;
-        this.authUsers.TryGetValue(senderClientId, out authCtx);
+        CollabUserCtx? authCtx = null;
+        if (this.authUsers.ContainsKey(senderClientId)) {
+            authCtx = this.authUsers[senderClientId];
+        }
         List<CollabDispatchItem> outs = this.room.ProcessEnvelope(senderClientId, authCtx, env);
         for (int i = 0; i < outs.Count; i = i + 1) {
             CollabDispatchItem item = outs[i];
-            InMemoryBusTransport ep = null;
-            if (this.endpoints.TryGetValue(item.targetClientId, out ep) && ep != null) {
+            if (this.endpoints.ContainsKey(item.targetClientId)) {
+                InMemoryBusTransport ep = this.endpoints[item.targetClientId];
                 ep.DeliverRaw(item.envelope.EncodeJson());
             }
         }

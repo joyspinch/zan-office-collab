@@ -93,7 +93,7 @@ public class CollabScopeRule {
         .EndObj();
     }
 
-    public static CollabScopeRule FromDoc(JsonDoc doc, int slot) {
+    public static CollabScopeRule? FromDoc(JsonDoc doc, int slot) {
         if (doc == null || slot < 0 || doc.KindAt(slot) != 5) { return null; }
         CollabScopeRule r = new CollabScopeRule();
         int sk = doc.Int(slot, "scopeKind", 0);

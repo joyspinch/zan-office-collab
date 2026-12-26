@@ -49,7 +49,7 @@ public class PptxCollabDriver : ICollabDocDriver {
         return true;
     }
 
-    Slide ResolveSlide(string scope) {
+    Slide? ResolveSlide(string scope) {
         if (this.pres == null || this.pres.slides.Count == 0) { return null; }
         int idx = 0;
         if (scope != null && scope != "") {
@@ -59,7 +59,7 @@ public class PptxCollabDriver : ICollabDocDriver {
         return this.pres.slides[idx];
     }
 
-    PptShape ResolveShape(Slide sl, string targetId) {
+    PptShape? ResolveShape(Slide sl, string targetId) {
         if (sl == null || targetId == null || targetId == "") { return null; }
         int sid = 0;
         if (!CollabDriverUtil.TryParseStrictNonNegInt(targetId, out sid) || sid <= 0) { return null; }
@@ -86,7 +86,7 @@ public class PptxCollabDriver : ICollabDocDriver {
     public override CollabApplyResult ApplyOp(CollabOp op) {
         if (op == null || this.pres == null) { return CollabApplyResult.Fail("空操作或演示文稿"); }
         bool plOk = false;
-        JsonValue pl = CollabJsonUtil.SafeParseObjectOrEmpty(op.payloadJson, out plOk);
+        JsonValue? pl = CollabJsonUtil.SafeParseObjectOrEmpty(op.payloadJson, out plOk);
         if (!plOk || pl == null) { return CollabApplyResult.Fail("操作载荷 JSON 无效"); }
 
         if (op.opType == "pptx.add_slide") {
@@ -128,7 +128,7 @@ public class PptxCollabDriver : ICollabDocDriver {
             return CollabApplyResult.Ok(inv.ToJson());
         }
 
-        Slide sl = this.ResolveSlide(op.targetScope);
+        Slide? sl = this.ResolveSlide(op.targetScope);
         if (sl == null) { return CollabApplyResult.Fail("目标幻灯片不存在"); }
 
         if (op.opType == "pptx.set_notes") {
@@ -164,7 +164,7 @@ public class PptxCollabDriver : ICollabDocDriver {
             return CollabApplyResult.Ok(inv.ToJson());
         }
 
-        PptShape shape = this.ResolveShape(sl, op.targetId);
+        PptShape? shape = this.ResolveShape(sl, op.targetId);
         if (shape == null) { return CollabApplyResult.Fail("目标形状不存在：" + op.targetId); }
 
         if (op.opType == "pptx.move_shape") {
@@ -239,7 +239,7 @@ public class PptxCollabDriver : ICollabDocDriver {
     public override bool ApplyInvert(CollabOp op) {
         if (op == null || this.pres == null) { return false; }
         bool invOk = false;
-        JsonValue inv = CollabJsonUtil.SafeParseObjectOrEmpty(op.invertJson, out invOk);
+        JsonValue? inv = CollabJsonUtil.SafeParseObjectOrEmpty(op.invertJson, out invOk);
         if (!invOk || inv == null || !inv.IsObject()) { return false; }
         if (op.opType == "pptx.add_slide") {
             int idx = inv.Int("slideIdx", this.pres.slides.Count - 1);
@@ -262,7 +262,7 @@ public class PptxCollabDriver : ICollabDocDriver {
             }
             return false;
         }
-        Slide sl = this.ResolveSlide(op.targetScope);
+        Slide? sl = this.ResolveSlide(op.targetScope);
         if (sl == null) { return false; }
         if (op.opType == "pptx.set_notes") {
             sl.notesText = inv.Str("notes", "");
@@ -276,7 +276,7 @@ public class PptxCollabDriver : ICollabDocDriver {
             }
             return false;
         }
-        PptShape sp = this.ResolveShape(sl, op.targetId);
+        PptShape? sp = this.ResolveShape(sl, op.targetId);
         if (sp == null) { return false; }
         if (op.opType == "pptx.move_shape") {
             if (sp.xfrm == null) { sp.xfrm = new PptXfrm(0, 0, 1000000, 1000000); }
@@ -352,7 +352,7 @@ public class PptxCollabDriver : ICollabDocDriver {
                 if (!CollabDriverUtil.TryParseStrictNonNegInt(appliedRemoteOp.targetScope, out delIdx)) { return outOp; }
             }
             if (pendingOp.opType == "pptx.reorder_slide") {
-                JsonValue ppl = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
+                JsonValue? ppl = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
                 if (ppl != null && ppl.IsObject()) {
                     int fIdx = ppl.Int("fromIdx", 0);
                     int tIdx = ppl.Int("toIdx", 0);
@@ -372,7 +372,7 @@ public class PptxCollabDriver : ICollabDocDriver {
             }
             if (pendingOp.opType == "pptx.add_slide") {
                 if (outOp.invertJson != null && outOp.invertJson != "") {
-                    JsonValue invAdd = CollabJsonUtil.SafeParse(outOp.invertJson);
+                    JsonValue? invAdd = CollabJsonUtil.SafeParse(outOp.invertJson);
                     if (invAdd != null && invAdd.IsObject()) {
                         int sIdx = invAdd.Int("slideIdx", 0 - 1);
                         if (sIdx > delIdx) {
@@ -394,13 +394,13 @@ public class PptxCollabDriver : ICollabDocDriver {
             return outOp;
         }
         // appliedRemoteOp.opType == "pptx.reorder_slide"
-        JsonValue rpl = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
+        JsonValue? rpl = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
         if (rpl == null || !rpl.IsObject()) { return outOp; }
         int rFrom = rpl.Int("fromIdx", 0);
         int rTo = rpl.Int("toIdx", 0);
         if (rFrom == rTo) { return outOp; }
         if (pendingOp.opType == "pptx.reorder_slide") {
-            JsonValue ppl = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
+            JsonValue? ppl = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
             if (ppl != null && ppl.IsObject()) {
                 int fIdx = ppl.Int("fromIdx", 0);
                 int tIdx = ppl.Int("toIdx", 0);
@@ -423,7 +423,7 @@ public class PptxCollabDriver : ICollabDocDriver {
         }
         if (pendingOp.opType == "pptx.add_slide") {
             if (outOp.invertJson != null && outOp.invertJson != "") {
-                JsonValue invAdd = CollabJsonUtil.SafeParse(outOp.invertJson);
+                JsonValue? invAdd = CollabJsonUtil.SafeParse(outOp.invertJson);
                 if (invAdd != null && invAdd.IsObject()) {
                     int sIdx = invAdd.Int("slideIdx", 0 - 1);
                     if (sIdx >= 0) {
@@ -454,8 +454,8 @@ public class PptxCollabDriver : ICollabDocDriver {
             return res;
         }
         if (pendingOp.opType == "pptx.reorder_slide" && appliedRemoteOp.opType == "pptx.reorder_slide") {
-            JsonValue rpl = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
-            JsonValue ppl = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
+            JsonValue? rpl = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
+            JsonValue? ppl = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
             if (rpl != null && ppl != null && rpl.IsObject() && ppl.IsObject()) {
                 int rFrom = rpl.Int("fromIdx", 0);
                 int rTo = rpl.Int("toIdx", 0);

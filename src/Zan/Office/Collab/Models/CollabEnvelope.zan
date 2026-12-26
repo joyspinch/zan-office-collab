@@ -22,7 +22,7 @@ public class CollabEnvelope {
     public string snapshotData;    // JSON 或 Base64 二进制文档快照
     public string permJson;        // JoinAck 下发的有效用户权限策略 JSON
     public List<CollabOp> ops;
-    public CollabPresence presence;
+    public CollabPresence? presence;
     public List<CollabPresence> peers;
     public List<CollabVersionMeta> versions;
 
@@ -70,9 +70,10 @@ public class CollabEnvelope {
         }
         w.EndArr();
 
-        if (this.presence != null) {
+        CollabPresence? pres = this.presence;
+        if (pres != null) {
             w.WritePropertyName("presence");
-            this.presence.WriteJson(w);
+            pres.WriteJson(w);
         }
 
         w.Arr("peers");
@@ -143,10 +144,10 @@ public class CollabEnvelope {
         return CollabMsgKind.OpSubmit;
     }
 
-    public static CollabEnvelope DecodeJson(string jsonText) {
+    public static CollabEnvelope? DecodeJson(string jsonText) {
         if (jsonText == null || jsonText.Length == 0) { return null; }
         try {
-            return JsonDoc.ParseScoped<CollabEnvelope>(jsonText, doc => {
+            return JsonDoc.ParseScoped<CollabEnvelope?>(jsonText, doc => {
                 if (doc == null || doc.root < 0 || doc.KindAt(doc.root) != 5) { return null; }
                 int r = doc.root;
                 CollabEnvelope env = new CollabEnvelope();
@@ -169,7 +170,7 @@ public class CollabEnvelope {
                     int n = doc.Count(opsSlot);
                     int c = doc.FirstChild(opsSlot);
                     for (int i = 0; i < n && c >= 0; i = i + 1) {
-                        CollabOp op = CollabOp.FromDoc(doc, c);
+                        CollabOp? op = CollabOp.FromDoc(doc, c);
                         if (op != null) { env.ops.Add(op); }
                         c = doc.NextSibling(c);
                     }
@@ -183,7 +184,7 @@ public class CollabEnvelope {
                     int n = doc.Count(peersSlot);
                     int c = doc.FirstChild(peersSlot);
                     for (int i = 0; i < n && c >= 0; i = i + 1) {
-                        CollabPresence p = CollabPresence.FromDoc(doc, c);
+                        CollabPresence? p = CollabPresence.FromDoc(doc, c);
                         if (p != null) { env.peers.Add(p); }
                         c = doc.NextSibling(c);
                     }
@@ -193,7 +194,7 @@ public class CollabEnvelope {
                     int n = doc.Count(versSlot);
                     int c = doc.FirstChild(versSlot);
                     for (int i = 0; i < n && c >= 0; i = i + 1) {
-                        CollabVersionMeta vm = CollabVersionMeta.FromDoc(doc, c);
+                        CollabVersionMeta? vm = CollabVersionMeta.FromDoc(doc, c);
                         if (vm != null) { env.versions.Add(vm); }
                         c = doc.NextSibling(c);
                     }

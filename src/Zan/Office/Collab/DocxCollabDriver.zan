@@ -82,7 +82,7 @@ public class DocxCollabDriver : ICollabDocDriver {
         return this.doc.blocks.Count;
     }
 
-    DocParagraph ResolvePara(string scope) {
+    DocParagraph? ResolvePara(string scope) {
         if (this.doc == null) { return null; }
         int targetIdx = 0;
         if (scope != null && scope != "") {
@@ -196,7 +196,7 @@ public class DocxCollabDriver : ICollabDocDriver {
         meta.isStructuralOp = CollabPermissionEngine.IsStructuralOpType(op.opType);
         // 与 ApplyOp 统一目标段号提取（防止 insert_para/delete_para/add_comment 通过 payloadJson 绕过 DocSection 锁）。
         if (op.opType == "docx.insert_para" || op.opType == "docx.delete_para" || op.opType == "docx.add_comment") {
-            JsonValue pl = CollabJsonUtil.SafeParse(op.payloadJson == null ? "{}" : op.payloadJson);
+            JsonValue? pl = CollabJsonUtil.SafeParse(op.payloadJson == null ? "{}" : op.payloadJson);
             if (pl != null && pl.IsObject()) {
                 int pIdx = op.opType == "docx.add_comment"
                     ? pl.Int("paraIndex", 0)
@@ -219,7 +219,7 @@ public class DocxCollabDriver : ICollabDocDriver {
     public override CollabApplyResult ApplyOp(CollabOp op) {
         if (op == null || this.doc == null) { return CollabApplyResult.Fail("空操作或文档"); }
         bool plOk = false;
-        JsonValue pl = CollabJsonUtil.SafeParseObjectOrEmpty(op.payloadJson, out plOk);
+        JsonValue? pl = CollabJsonUtil.SafeParseObjectOrEmpty(op.payloadJson, out plOk);
         if (!plOk || pl == null) { return CollabApplyResult.Fail("操作载荷 JSON 无效"); }
 
         if (op.opType == "docx.noop") {
@@ -269,7 +269,7 @@ public class DocxCollabDriver : ICollabDocDriver {
             return CollabApplyResult.Ok(inv.ToJson());
         }
 
-        DocParagraph p = this.ResolvePara(op.targetScope);
+        DocParagraph? p = this.ResolvePara(op.targetScope);
         if (p == null) { return CollabApplyResult.Fail("段落不存在：" + op.targetScope); }
 
         if (op.opType == "docx.insert_text") {
@@ -317,7 +317,7 @@ public class DocxCollabDriver : ICollabDocDriver {
     public override bool ApplyInvert(CollabOp op) {
         if (op == null || this.doc == null) { return false; }
         bool invOk = false;
-        JsonValue inv = CollabJsonUtil.SafeParseObjectOrEmpty(op.invertJson, out invOk);
+        JsonValue? inv = CollabJsonUtil.SafeParseObjectOrEmpty(op.invertJson, out invOk);
         if (!invOk || inv == null || !inv.IsObject()) { return false; }
 
         if (op.opType == "docx.insert_para") {
@@ -353,7 +353,7 @@ public class DocxCollabDriver : ICollabDocDriver {
             return false;
         }
 
-        DocParagraph p = this.ResolvePara(op.targetScope);
+        DocParagraph? p = this.ResolvePara(op.targetScope);
         if (p == null) { return false; }
 
         if (op.opType == "docx.insert_text") {
@@ -391,13 +391,13 @@ public class DocxCollabDriver : ICollabDocDriver {
 
         // 1) 结构化段落增删 OT：平移待确认操作的段落索引或将已删段落上的操作退化为 docx.noop。
         if (appliedRemoteOp.opType == "docx.insert_para" || appliedRemoteOp.opType == "docx.delete_para") {
-            JsonValue rplS = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
+            JsonValue? rplS = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
             if (rplS == null || !rplS.IsObject()) { return pendingOp; }
             int rIdx = rplS.Int("index", 0);
             bool rIsIns = appliedRemoteOp.opType == "docx.insert_para";
             CollabOp outS = pendingOp.Clone();
             if (pendingOp.opType == "docx.insert_para" || pendingOp.opType == "docx.delete_para") {
-                JsonValue pplS = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
+                JsonValue? pplS = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
                 if (pplS == null || !pplS.IsObject()) { return outS; }
                 int pIdx = pplS.Int("index", 0);
                 int newIdx = pIdx;
@@ -424,7 +424,7 @@ public class DocxCollabDriver : ICollabDocDriver {
                 return outS;
             }
             if (pendingOp.opType == "docx.add_comment") {
-                JsonValue pplC = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
+                JsonValue? pplC = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
                 if (pplC != null && pplC.IsObject()) {
                     int cIdx = pplC.Int("paraIndex", 0);
                     int ncIdx = cIdx;
@@ -462,8 +462,8 @@ public class DocxCollabDriver : ICollabDocDriver {
         if (pendingOp.opType != "docx.insert_text" && pendingOp.opType != "docx.delete_text") {
             return pendingOp;
         }
-        JsonValue rpl = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
-        JsonValue ppl = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
+        JsonValue? rpl = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
+        JsonValue? ppl = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
         if (rpl == null || ppl == null) { return pendingOp; }
         long rOff = (long)rpl.Int("offset", 0);
         long pOff = (long)ppl.Int("offset", 0);
@@ -521,7 +521,7 @@ public class DocxCollabDriver : ICollabDocDriver {
                     npl.PutInt("len", newLen);
                     outOp.payloadJson = npl.ToJson();
                     if (ovLen > 0L && outOp.invertJson != null && outOp.invertJson != "") {
-                        JsonValue iv = CollabJsonUtil.SafeParse(outOp.invertJson);
+                        JsonValue? iv = CollabJsonUtil.SafeParse(outOp.invertJson);
                         if (iv != null && iv.IsObject()) {
                             string oldInvTxt = iv.Str("text", "");
                             int relStart = (int)(ovStart - pOff);
@@ -566,8 +566,8 @@ public class DocxCollabDriver : ICollabDocDriver {
             == DocxCollabDriver.NormalizeParaScope(appliedRemoteOp.targetScope)
             && pendingOp.opType == "docx.delete_text"
             && appliedRemoteOp.opType == "docx.insert_text") {
-            JsonValue rpl = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
-            JsonValue ppl = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
+            JsonValue? rpl = CollabJsonUtil.SafeParse(appliedRemoteOp.payloadJson == null ? "{}" : appliedRemoteOp.payloadJson);
+            JsonValue? ppl = CollabJsonUtil.SafeParse(pendingOp.payloadJson == null ? "{}" : pendingOp.payloadJson);
             if (rpl != null && ppl != null && rpl.IsObject() && ppl.IsObject()) {
                 long rOff = (long)rpl.Int("offset", 0);
                 long rLen = (long)CollabDriverUtil.CpLen(rpl.Str("text", ""));
@@ -578,7 +578,7 @@ public class DocxCollabDriver : ICollabDocDriver {
                     long rightLen = pOff + pLen - rOff;
                     string origInvTxt = "";
                     if (pendingOp.invertJson != null && pendingOp.invertJson != "") {
-                        JsonValue iv = CollabJsonUtil.SafeParse(pendingOp.invertJson);
+                        JsonValue? iv = CollabJsonUtil.SafeParse(pendingOp.invertJson);
                         if (iv != null && iv.IsObject()) { origInvTxt = iv.Str("text", ""); }
                     }
                     int splitByte = CollabDriverUtil.CpToByte(origInvTxt, (int)leftLen);

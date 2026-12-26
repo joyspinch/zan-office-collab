@@ -5,7 +5,7 @@ namespace Zan.Office.Collab;
 
 // 异常安全的 JSON 解析辅助：协议/落盘/OT 边界统一经此入口解析，避免畸形输入抛穿调用栈。
 public static class CollabJsonUtil {
-    public static JsonValue SafeParse(string jsonText) {
+    public static JsonValue? SafeParse(string jsonText) {
         if (jsonText == null || jsonText.Trim() == "") { return null; }
         try {
             return JsonValue.Parse(jsonText);
@@ -14,12 +14,12 @@ public static class CollabJsonUtil {
         }
     }
 
-    public static JsonValue SafeParseObjectOrEmpty(string jsonText, out bool ok) {
+    public static JsonValue? SafeParseObjectOrEmpty(string jsonText, out bool ok) {
         if (jsonText == null || jsonText.Trim() == "") {
             ok = true;
             return JsonValue.NewObject();
         }
-        JsonValue jo = CollabJsonUtil.SafeParse(jsonText);
+        JsonValue? jo = CollabJsonUtil.SafeParse(jsonText);
         if (jo != null && jo.IsObject()) {
             ok = true;
             return jo;

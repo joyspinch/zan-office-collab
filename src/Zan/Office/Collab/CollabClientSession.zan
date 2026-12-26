@@ -27,7 +27,7 @@ public class CollabClientSession {
     public bool rejoinPending;
     public int syncTimeoutMs = 5000;
     public int syncRetryLimit = 2;
-    private CollabEnvelope pendingSync;
+    private CollabEnvelope? pendingSync = null;
     private long nextSyncId;
     private long syncDeadlineMs;
     private long syncWaitMs;
@@ -46,7 +46,7 @@ public class CollabClientSession {
     private bool reviewRequired;
     private long sendDeadlineMs;
     private long sendDelayMs;
-    private CollabOutbox outbox;
+    private CollabOutbox? outbox = null;
     private int savedCount;
     private bool restoring;
     public bool outboxFailed;
@@ -203,13 +203,14 @@ public class CollabClientSession {
     }
 
     // 先执行驱动校验和本地操作，落盘成功后才更新历史和上行。追加失败时回滚本次本地变更。
-    private bool QueueLocal(CollabOp op, CollabOp undoOriginal, string rollbackSnapshot) {
+    private bool QueueLocal(CollabOp op, CollabOp? undoOriginal, string rollbackSnapshot) {
         long size = CollabClientSession.OpBytes(op, true);
         bool fits = this.FitsPending(size);
-        if (!fits || (this.outbox != null && !this.outbox.Append(op))) {
-            if (fits && this.outbox != null) {
-                this.lastError = this.outbox.lastError;
-                if (this.outbox.faulted) { this.outboxFailed = true; }
+        CollabOutbox? ob = this.outbox;
+        if (!fits || (ob != null && !ob.Append(op))) {
+            if (fits && ob != null) {
+                this.lastError = ob.lastError;
+                if (ob.faulted) { this.outboxFailed = true; }
             }
             bool reverted = false;
             if (rollbackSnapshot != "") {
@@ -225,18 +226,19 @@ public class CollabClientSession {
             }
             return false;
         }
-        if (this.outbox != null) { this.savedCount = this.savedCount + 1; }
+        if (ob != null) { this.savedCount = this.savedCount + 1; }
         this.pendingBytes = this.pendingBytes + size;
         this.pendingQueue.Add(op.Clone());
         return true;
     }
 
     private bool SavePending() {
-        if (this.outbox == null || (this.savedCount == 0 && this.pendingQueue.Count == 0)) { return true; }
+        CollabOutbox? ob = this.outbox;
+        if (ob == null || (this.savedCount == 0 && this.pendingQueue.Count == 0)) { return true; }
         if (this.outboxFailed) { return false; }
-        if (!this.outbox.Replace(this.pendingQueue)) {
+        if (!ob.Replace(this.pendingQueue)) {
             this.outboxFailed = true;
-            this.SyncFailed(this.outbox.lastError);
+            this.SyncFailed(ob.lastError);
             return false;
         }
         this.savedCount = this.pendingQueue.Count;
@@ -449,7 +451,7 @@ public class CollabClientSession {
         CollabOp orig = this.localUndoStack[last];
 
         // 先构造远端逆操作；若该操作无法构造同步逆操作则拒绝本地单方面回滚，防止端云永久分裂。
-        CollabOp undoSync = this.BuildInverseSyncOp(orig);
+        CollabOp? undoSync = this.BuildInverseSyncOp(orig);
         if (undoSync == null) {
             this.lastError = "当前操作暂不支持协同撤销：" + orig.opType;
             return false;
@@ -530,7 +532,7 @@ public class CollabClientSession {
     // 针对已落地文档的 localUndoStack 条目执行精确逆向变换：
     //   - 已应用的 docx.insert_text 在文档中占据区间 [invOff, invOff + invLen)，撤销语义是 delete_text；
     //   - 已应用的 docx.delete_text 已被删空，在文档中对应插入点 invOff，撤销语义是 insert_text（不可误裁剪已删文本）。
-    private CollabOp TransformAppliedUndoOp(CollabOp entry, CollabOp appliedRemote) {
+    private CollabOp? TransformAppliedUndoOp(CollabOp entry, CollabOp appliedRemote) {
         if (entry == null || appliedRemote == null) { return entry; }
         bool eIsText = entry.opType == "docx.insert_text" || entry.opType == "docx.delete_text";
         bool rIsText = appliedRemote.opType == "docx.insert_text" || appliedRemote.opType == "docx.delete_text";
@@ -540,9 +542,9 @@ public class CollabClientSession {
             bool rOk = false;
             bool pOk = false;
             bool iOk = false;
-            JsonValue rpl = CollabJsonUtil.SafeParseObjectOrEmpty(appliedRemote.payloadJson, out rOk);
-            JsonValue ppl = CollabJsonUtil.SafeParseObjectOrEmpty(entry.payloadJson, out pOk);
-            JsonValue inv = CollabJsonUtil.SafeParseObjectOrEmpty(entry.invertJson, out iOk);
+            JsonValue? rpl = CollabJsonUtil.SafeParseObjectOrEmpty(appliedRemote.payloadJson, out rOk);
+            JsonValue? ppl = CollabJsonUtil.SafeParseObjectOrEmpty(entry.payloadJson, out pOk);
+            JsonValue? inv = CollabJsonUtil.SafeParseObjectOrEmpty(entry.invertJson, out iOk);
             if (!rOk || !pOk || !iOk || rpl == null || ppl == null || inv == null) {
                 return this.driver.TransformOp(entry, appliedRemote);
             }
@@ -645,7 +647,7 @@ public class CollabClientSession {
         // 结构和文本变换可改写目标、正向与逆向载荷，在现有遍历中重算。
         this.historyBytes = 0L;
         for (int ui = this.localUndoStack.Count - 1; ui >= 0; ui = ui - 1) {
-            CollabOp tu = this.TransformAppliedUndoOp(this.localUndoStack[ui], appliedRemote);
+            CollabOp? tu = this.TransformAppliedUndoOp(this.localUndoStack[ui], appliedRemote);
             if (tu == null || CollabOp.IsNoopType(tu.opType)) {
                 this.localUndoStack.RemoveAt(ui);
             } else {
@@ -671,7 +673,7 @@ public class CollabClientSession {
         return t != "" && t != "{}";
     }
 
-    CollabOp BuildInverseSyncOp(CollabOp orig) {
+    CollabOp? BuildInverseSyncOp(CollabOp orig) {
         if (orig == null || !CollabClientSession.HasValidInvertJson(orig.invertJson)) { return null; }
         CollabOp invOp = new CollabOp();
         invOp.opId = this.idGen.NextId("op");
@@ -686,7 +688,7 @@ public class CollabClientSession {
         invOp.invertJson = "";
 
         if (orig.opType == "bitable.set_cell") {
-            Zan.Json.JsonValue iv = CollabJsonUtil.SafeParse(orig.invertJson);
+            Zan.Json.JsonValue? iv = CollabJsonUtil.SafeParse(orig.invertJson);
             if (iv != null && iv.IsObject()) {
                 invOp.opType = "bitable.set_cell";
                 Zan.Json.JsonValue pl = Zan.Json.JsonValue.NewObject();
@@ -695,7 +697,7 @@ public class CollabClientSession {
                 invOp.payloadJson = pl.ToJson();
                 // 构造符合 BitableCollabDriver.ApplyInvert 协议的 invertJson（had/value）
                 bool opOk = false;
-                Zan.Json.JsonValue origPl = CollabJsonUtil.SafeParseObjectOrEmpty(orig.payloadJson, out opOk);
+                Zan.Json.JsonValue? origPl = CollabJsonUtil.SafeParseObjectOrEmpty(orig.payloadJson, out opOk);
                 if (opOk && origPl != null && origPl.IsObject()) {
                     Zan.Json.JsonValue invInv = Zan.Json.JsonValue.NewObject();
                     if (origPl.Bool("clear", false)) {
@@ -749,7 +751,7 @@ public class CollabClientSession {
             invOp.invertJson = orig.payloadJson;
             return invOp;
         } else if (orig.opType == "xlsx.set_cell") {
-            Zan.Json.JsonValue iv = CollabJsonUtil.SafeParse(orig.invertJson);
+            Zan.Json.JsonValue? iv = CollabJsonUtil.SafeParse(orig.invertJson);
             if (iv != null && iv.IsObject()) {
                 invOp.opType = "xlsx.set_cell";
                 Zan.Json.JsonValue pl = Zan.Json.JsonValue.NewObject();
@@ -767,7 +769,7 @@ public class CollabClientSession {
                 invOp.payloadJson = pl.ToJson();
                 // 构造符合 XlsxCollabDriver.ApplyInvert 协议的 invertJson（oldKind/oldFormula/oldNum/oldFlag/oldText）
                 bool opOk = false;
-                Zan.Json.JsonValue origPl = CollabJsonUtil.SafeParseObjectOrEmpty(orig.payloadJson, out opOk);
+                Zan.Json.JsonValue? origPl = CollabJsonUtil.SafeParseObjectOrEmpty(orig.payloadJson, out opOk);
                 if (opOk && origPl != null && origPl.IsObject()) {
                     Zan.Json.JsonValue invInv = Zan.Json.JsonValue.NewObject();
                     string k = origPl.Str("kind", "blank");
@@ -873,7 +875,8 @@ public class CollabClientSession {
 
     // 同一轮只重发原请求，保留入房种子和版本基线。每次轮询至多补发一次。
     public long PollSync(long nowMs) {
-        if (this.pendingSync == null) {
+        CollabEnvelope? ps = this.pendingSync;
+        if (ps == null) {
             if (this.sendDeadlineMs > 0L && nowMs >= this.sendDeadlineMs) {
                 this.sendDeadlineMs = 0L;
                 this.PumpPending(nowMs);
@@ -892,7 +895,7 @@ public class CollabClientSession {
                 if (this.syncWaitMs > 60000L) { this.syncWaitMs = 60000L; }
             }
             this.syncDeadlineMs = nowMs + this.syncWaitMs;
-            if (!this.transport.SendEnvelope(this.pendingSync)) {
+            if (!this.transport.SendEnvelope(ps)) {
                 if (this.transport.IsConnected() && this.syncRetries < this.syncRetryLimit) {
                     this.syncDeadlineMs = nowMs + 100L;
                 } else {
@@ -991,8 +994,8 @@ public class CollabClientSession {
                 } else if (depth < 8) {
                     List<CollabOp> singleP = new List<CollabOp>();
                     singleP.Add(pAtom);
-                    List<CollabOp> subP = null;
-                    List<CollabOp> subR = null;
+                    List<CollabOp> subP = new List<CollabOp>();
+                    List<CollabOp> subR = new List<CollabOp>();
                     this.TransformOpLists(singleP, curR, depth + 1, out subP, out subR);
                     for (int s = 0; s < subP.Count; s = s + 1) { nextP.Add(subP[s]); }
                     curR = subR;
@@ -1029,10 +1032,10 @@ public class CollabClientSession {
     // 同格在途写仍排在本次广播之后。单格之间只重放最后一笔、更新第一笔的逆值。
     // 批次若与远端部分相交，按顺序重放，避免用本地乐观值覆盖其余格的真实逆值。
     private void ApplyCellWrite(CollabOp remote) {
-        XlsxCellBatch targets = null;
+        XlsxCellBatch? targets = null;
         if (remote.opType == "xlsx.set_cells") { targets = XlsxCellBatch.Parse(remote.payloadJson); }
-        CollabOp first = null;
-        CollabOp last = null;
+        CollabOp? first = null;
+        CollabOp? last = null;
         bool replayQueue = false;
         foreach (CollabOp pending in this.pendingQueue) {
             if (!XlsxCellBatch.Overlaps(pending, remote, targets)) { continue; }
@@ -1133,8 +1136,8 @@ public class CollabClientSession {
         if (move) { this.RewindValues(remote.targetScope); }
         List<CollabOp> single = new List<CollabOp>();
         single.Add(remote);
-        List<CollabOp> nextPending = null;
-        List<CollabOp> effective = null;
+        List<CollabOp> nextPending = new List<CollabOp>();
+        List<CollabOp> effective = new List<CollabOp>();
         this.TransformOpLists(this.pendingQueue, single, 0, out nextPending, out effective);
         this.pendingQueue = nextPending;
         this.NormalizePendingQueueSeqs();
@@ -1273,7 +1276,8 @@ public class CollabClientSession {
             return;
         }
         if (env.kind == CollabMsgKind.JoinAck || env.kind == CollabMsgKind.SnapshotSync) {
-            if (env.syncId > 0L && (this.pendingSync == null || env.syncId != this.pendingSync.syncId)) { return; }
+            CollabEnvelope? ps = this.pendingSync;
+            if (env.syncId > 0L && (ps == null || env.syncId != ps.syncId)) { return; }
             if (env.kind == CollabMsgKind.JoinAck && this.joined && !this.rejoinPending) { return; }
             if (env.rev < this.confirmedRev) { return; }
             if (env.rev == this.confirmedRev && env.kind == CollabMsgKind.SnapshotSync && this.joined
@@ -1313,7 +1317,7 @@ public class CollabClientSession {
                 importedSnapshot = true;
             }
             if (env.permJson != null && env.permJson != "") {
-                CollabUserCtx updated = CollabUserCtx.DecodeJson(env.permJson);
+                CollabUserCtx? updated = CollabUserCtx.DecodeJson(env.permJson);
                 if (updated != null) {
                     if (this.authToken != "" && updated.authToken == "") {
                         updated.authToken = this.authToken;
@@ -1527,17 +1531,18 @@ public class CollabClientSession {
             return;
         }
 
-        if (env.kind == CollabMsgKind.Presence && env.presence != null) {
-            if (env.presence.clientId == this.clientId) { return; }
+        CollabPresence? pres = env.presence;
+        if (env.kind == CollabMsgKind.Presence && pres != null) {
+            if (pres.clientId == this.clientId) { return; }
             bool updated = false;
             for (int i = 0; i < this.remotePeers.Count; i = i + 1) {
-                if (this.remotePeers[i].clientId == env.presence.clientId) {
-                    this.remotePeers[i] = env.presence;
+                if (this.remotePeers[i].clientId == pres.clientId) {
+                    this.remotePeers[i] = pres;
                     updated = true;
                     break;
                 }
             }
-            if (!updated) { this.remotePeers.Add(env.presence); }
+            if (!updated) { this.remotePeers.Add(pres); }
         }
     }
 }
