@@ -84,7 +84,7 @@ public class XlsxCollabDriver : ICollabDocDriver {
 
     public override string ExportSnapshot() {
         XlsxWriter w = new XlsxWriter();
-        byte[] bytes = w.Save(this.wb);
+        byte[]? bytes = w.Save(this.wb);
         if (bytes == null || bytes.Length == 0) { return ""; }
         return Convert.ToBase64String(bytes);
     }
@@ -99,7 +99,7 @@ public class XlsxCollabDriver : ICollabDocDriver {
         }
         if (bytes == null || bytes.Length == 0) { return false; }
         XlsxReader r = new XlsxReader();
-        Workbook loaded = r.Load(bytes);
+        Workbook? loaded = r.Load(bytes);
         if (loaded == null) { return false; }
         this.wb = loaded;
         this.calculation.Rebuild(this.wb);
@@ -109,7 +109,7 @@ public class XlsxCollabDriver : ICollabDocDriver {
     Sheet? ResolveSheet(string scope) {
         if (this.wb == null) { return null; }
         if (scope == null || scope == "" || scope == "0") {
-            Sheet cur = this.wb.GetSheet(this.wb.activeSheetId);
+            Sheet? cur = this.wb.GetSheet(this.wb.activeSheetId);
             if (cur != null) { return cur; }
             return this.wb.SheetAt(0);
         }
@@ -148,7 +148,7 @@ public class XlsxCollabDriver : ICollabDocDriver {
                 return CollabApplyResult.Fail("无效单元格坐标：" + op.targetId);
             }
             CellValue oldV = s.GetCellValue(r, c);
-            string oldF = s.GetFormula(r, c);
+            string? oldF = s.GetFormula(r, c);
             op.targetId = A1.CellName(r, c);
             JsonValue inv = JsonValue.NewObject();
             inv.PutInt("oldKind", (long)((int)oldV.kind));
@@ -263,7 +263,7 @@ public class XlsxCollabDriver : ICollabDocDriver {
             if (!A1.TryParseCell(op.targetId, out r, out c)) {
                 return CollabApplyResult.Fail("无效单元格地址：" + op.targetId);
             }
-            CellComment oldCm = s.FindComment(r, c);
+            CellComment? oldCm = s.FindComment(r, c);
             JsonValue inv = JsonValue.NewObject();
             inv.PutBool("had", oldCm != null);
             inv.PutStr("oldAuthor", oldCm != null ? oldCm.author : "");

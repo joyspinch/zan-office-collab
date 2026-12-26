@@ -27,7 +27,7 @@ public class DocxCollabDriver : ICollabDocDriver {
 
     public override string ExportSnapshot() {
         DocxWriter w = new DocxWriter();
-        byte[] bytes = w.Save(this.doc);
+        byte[]? bytes = w.Save(this.doc);
         if (bytes == null || bytes.Length == 0) { return ""; }
         return Convert.ToBase64String(bytes);
     }
@@ -42,7 +42,7 @@ public class DocxCollabDriver : ICollabDocDriver {
         }
         if (bytes == null || bytes.Length == 0) { return false; }
         DocxReader r = new DocxReader();
-        DocDocument loaded = r.Load(bytes);
+        DocDocument? loaded = r.Load(bytes);
         if (loaded == null) { return false; }
         this.doc = loaded;
         return true;

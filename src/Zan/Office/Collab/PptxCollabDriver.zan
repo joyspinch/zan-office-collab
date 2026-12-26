@@ -28,7 +28,7 @@ public class PptxCollabDriver : ICollabDocDriver {
 
     public override string ExportSnapshot() {
         PptxWriter w = new PptxWriter();
-        byte[] bytes = w.Save(this.pres);
+        byte[]? bytes = w.Save(this.pres);
         if (bytes == null || bytes.Length == 0) { return ""; }
         return Convert.ToBase64String(bytes);
     }
@@ -43,7 +43,7 @@ public class PptxCollabDriver : ICollabDocDriver {
         }
         if (bytes == null || bytes.Length == 0) { return false; }
         PptxReader r = new PptxReader();
-        Presentation loaded = r.Load(bytes);
+        Presentation? loaded = r.Load(bytes);
         if (loaded == null) { return false; }
         this.pres = loaded;
         return true;
@@ -168,28 +168,33 @@ public class PptxCollabDriver : ICollabDocDriver {
         if (shape == null) { return CollabApplyResult.Fail("目标形状不存在：" + op.targetId); }
 
         if (op.opType == "pptx.move_shape") {
-            if (shape.xfrm == null) { shape.xfrm = new PptXfrm(0, 0, 1000000, 1000000); }
+            PptXfrm? xf = shape.xfrm;
+            if (xf == null) {
+                xf = new PptXfrm(0, 0, 1000000, 1000000);
+                shape.xfrm = xf;
+            }
             JsonValue inv = JsonValue.NewObject();
-            inv.PutInt("x", (long)shape.xfrm.x);
-            inv.PutInt("y", (long)shape.xfrm.y);
-            inv.PutInt("cx", (long)shape.xfrm.cx);
-            inv.PutInt("cy", (long)shape.xfrm.cy);
-            shape.xfrm.x = pl.Int("x", shape.xfrm.x);
-            shape.xfrm.y = pl.Int("y", shape.xfrm.y);
-            shape.xfrm.cx = pl.Int("cx", shape.xfrm.cx);
-            shape.xfrm.cy = pl.Int("cy", shape.xfrm.cy);
+            inv.PutInt("x", (long)xf.x);
+            inv.PutInt("y", (long)xf.y);
+            inv.PutInt("cx", (long)xf.cx);
+            inv.PutInt("cy", (long)xf.cy);
+            xf.x = pl.Int("x", xf.x);
+            xf.y = pl.Int("y", xf.y);
+            xf.cx = pl.Int("cx", xf.cx);
+            xf.cy = pl.Int("cy", xf.cy);
             return CollabApplyResult.Ok(inv.ToJson());
         }
         if (op.opType == "pptx.set_text") {
             string oldText = "";
-            if (shape.txBody != null && shape.txBody.paras.Count > 0) {
-                if (shape.txBody.paras.Count == 1) {
-                    oldText = shape.txBody.paras[0].PlainText();
+            PptTextBody? oldTb = shape.txBody;
+            if (oldTb != null && oldTb.paras.Count > 0) {
+                if (oldTb.paras.Count == 1) {
+                    oldText = oldTb.paras[0].PlainText();
                 } else {
                     StringBuilder sb = new StringBuilder(64);
-                    for (int pi = 0; pi < shape.txBody.paras.Count; pi = pi + 1) {
+                    for (int pi = 0; pi < oldTb.paras.Count; pi = pi + 1) {
                         if (pi > 0) { sb.Append('\n'); }
-                        sb.Append(shape.txBody.paras[pi].PlainText());
+                        sb.Append(oldTb.paras[pi].PlainText());
                     }
                     oldText = sb.ToString();
                 }
@@ -279,11 +284,15 @@ public class PptxCollabDriver : ICollabDocDriver {
         PptShape? sp = this.ResolveShape(sl, op.targetId);
         if (sp == null) { return false; }
         if (op.opType == "pptx.move_shape") {
-            if (sp.xfrm == null) { sp.xfrm = new PptXfrm(0, 0, 1000000, 1000000); }
-            sp.xfrm.x = inv.Int("x", sp.xfrm.x);
-            sp.xfrm.y = inv.Int("y", sp.xfrm.y);
-            sp.xfrm.cx = inv.Int("cx", sp.xfrm.cx);
-            sp.xfrm.cy = inv.Int("cy", sp.xfrm.cy);
+            PptXfrm? xf = sp.xfrm;
+            if (xf == null) {
+                xf = new PptXfrm(0, 0, 1000000, 1000000);
+                sp.xfrm = xf;
+            }
+            xf.x = inv.Int("x", xf.x);
+            xf.y = inv.Int("y", xf.y);
+            xf.cx = inv.Int("cx", xf.cx);
+            xf.cy = inv.Int("cy", xf.cy);
             return true;
         }
         if (op.opType == "pptx.set_text") {
