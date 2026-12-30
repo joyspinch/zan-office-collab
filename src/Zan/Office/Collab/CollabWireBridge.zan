@@ -8,7 +8,7 @@ namespace Zan.Office.Collab;
 public class CollabWireBridge : ICollabTransport {
     public bool connected;
     public List<string> outboundWireQueue;
-    weak CollabSink sink;
+    weak CollabSink? sink;
 
     public CollabWireBridge() {
         this.connected = true;
@@ -42,16 +42,16 @@ public class CollabWireBridge : ICollabTransport {
 
     // 外部通讯层收到对端包后喂入本框架。
     public bool FeedIncomingRaw(string jsonText) {
-        CollabEnvelope env = CollabEnvelope.DecodeJson(jsonText);
+        CollabEnvelope? env = CollabEnvelope.DecodeJson(jsonText);
         if (env == null) { return false; }
-        CollabSink s = this.sink;
+        CollabSink? s = this.sink;
         if (s != null) { s.OnEnvelope(env); }
         return true;
     }
 
     public void SetConnected(bool ok) {
         this.connected = ok;
-        CollabSink s = this.sink;
+        CollabSink? s = this.sink;
         if (s != null) { s.OnConnectionChanged(ok); }
     }
 }

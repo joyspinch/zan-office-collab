@@ -14,7 +14,7 @@ public class FileCollabOutbox : CollabOutbox, IDisposable {
     private const int MaxBytes = 16777216;
     private const int MaxRecords = 10000;
     private string path;
-    private OfficeEditLock editLock;
+    private OfficeEditLock? editLock;
     private string header;
     private string tail;
     private string clientId;
@@ -27,10 +27,16 @@ public class FileCollabOutbox : CollabOutbox, IDisposable {
 
     public FileCollabOutbox(string path) {
         this.path = path == null || path == "" ? "" : Path.GetFullPath(path);
+        this.header = "";
+        this.tail = "";
+        this.clientId = "";
+        this.userId = "";
+        this.ids = new HashSet<string>();
+        this.editLock = null;
     }
 
     public void Dispose() {
-        if (this.editLock != null) { this.editLock.Release(); }
+        OfficeEditLock? lk = this.editLock; if (lk != null) { lk.Release(); }
         this.editLock = null;
     }
 
@@ -96,7 +102,7 @@ public class FileCollabOutbox : CollabOutbox, IDisposable {
                 string json = data.Substring(start + prefix, i - start - prefix);
                 previous = FileCollabOutbox.Digest(previous, json);
                 if (data.Substring(start, prefix) != previous + "\t") { return this.Fail("待发日志校验失败"); }
-                CollabOp op = CollabOp.FromJson(json);
+                CollabOp? op = CollabOp.FromJson(json);
                 if (op == null || !this.Valid(op, seq) || this.ids.Contains(op.opId)) { return this.Fail("待发操作无效或重复"); }
                 this.ids.Add(op.opId);
                 loaded.Add(op);
