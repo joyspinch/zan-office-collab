@@ -6,8 +6,6 @@ using Zan.Office.Core.Commands;
 using Zan.Bitable.Core;
 using Zan.Xlsx;
 using Zan.Xlsx.Formula;
-using Zan.Pptx;
-using Zan.Docx;
 
 namespace Zan.Office.Collab;
 

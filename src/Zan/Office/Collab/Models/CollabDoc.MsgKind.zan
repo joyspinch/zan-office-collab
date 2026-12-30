@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using Zan.Json;
 namespace Zan.Office.Collab;
 
 // 协同消息信封类型（传输无关）。

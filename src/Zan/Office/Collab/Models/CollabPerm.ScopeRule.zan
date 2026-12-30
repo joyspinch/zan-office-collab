@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using Zan.Json;
-using Zan.Office.Core;
 namespace Zan.Office.Collab;
 
 // 细粒度作用域权限规则（由公司权限中心/房间配置下发）。

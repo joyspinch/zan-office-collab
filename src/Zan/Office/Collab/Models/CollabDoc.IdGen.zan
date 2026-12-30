@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using Zan.Json;
 namespace Zan.Office.Collab;
 
 // 分布式防碰撞 ID 生成器（clientId + 单调序列，避免多端离线自增 ID 撞车）。
