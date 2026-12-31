@@ -91,7 +91,7 @@ using (FileCollabOutbox store = new FileCollabOutbox(path)) {
 
 入房和补齐请求默认等待 5 秒，之后最多重试两次，分别等待 10 秒、20 秒。`syncTimeoutMs` 和 `syncRetryLimit` 可调整初始等待时间及重试次数，次数设为 0 时首次超时即报错。可选的 `syncId` 由服务端原样返回，同一请求的重试共用一个编号。会话会忽略已结束请求的带编号响应。旧协议缺少编号时仍按版本和基线校验。
 
-使用 `Zan.Office.Collab.Net` 时，宿主照常调用 `PollIncoming()`。自定义传输需在会话线程排空消息后调用 `session.PollSync(Environment.TickCount64)`，按返回的绝对毫秒时刻安排下次轮询，0 表示没有待处理的超时。另需定期发送带房间、文档和客户端标识的 `Ping` 并交付 `Pong`。包装 `CollabSink` 时也要转发 `PollSync`。
+使用 `Zan.Collab`（`CollabLiveSession` + `CollabAuthGate`）统一网络与鉴权底座时，宿主通过 `CollabWireBridge` 将远端帧喂入会话并在排空后调用 `session.PollSync(Environment.TickCount64)`，按返回的绝对毫秒时刻安排下次轮询，0 表示没有待处理的超时。另需定期发送带房间、文档和客户端标识的 `Ping` 并交付 `Pong`。包装 `CollabSink` 时也要转发 `PollSync`。
 
 校验失败或重试耗尽时，客户端保留当前文档和待发队列，设置 `needsRejoin` 和 `lastError`。宿主可在连接恢复后调用 `Join()`。
 
