@@ -174,7 +174,7 @@ public class DocxCollabDriver : ICollabDocDriver {
             int cut1 = delEnd < rEnd ? (delEnd - rStart) : rCp;
             int b0 = CollabDriverUtil.CpToByte(rt, cut0);
             int b1 = CollabDriverUtil.CpToByte(rt, cut1);
-            removed.Append(rt.Substring(b0, b1 - b0));
+            removed.Append(new StringView((nint)rt + (nint)b0, b1 - b0));
             r.text = rt.Substring(0, b0) + rt.Substring(b1);
             if (r.text.Length == 0 && !DocxCollabDriver.RunHasNonTextPayload(r)) {
                 p.runs.RemoveAt(i);
